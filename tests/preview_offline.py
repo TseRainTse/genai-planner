@@ -124,6 +124,75 @@ def artemis_demo(case):
     case.results["artemis_exercise_repos"] = exercises
 
 
+def board_demo(case):
+    """Fictional synced files, dates and ticks for the course board (the home page)."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    when = lambda days, hours=0: (now + timedelta(days=days, hours=hours)).isoformat(timespec="seconds")
+    semester = case.tmp / "Semester 1 (WS 2030-31)"
+    items = {}
+    def add(key, folder, name, pages, seen):
+        path = semester / folder / "Official" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"%PDF-1.4\n%fictional preview only\n")
+        number = len(items)
+        items[f"demo{number}"] = {"id": f"demo{number}", "current": True, "course_key": key, "path": str(path),
+                                  "identity": json.dumps([1, number, "", path.name]), "page_count": pages,
+                                  "first_seen": when(seen), "status": "pending"}
+    algo, business = "IMG0001 Imaginary Algorithms", "IMG0003 Fictional Business"
+    for n, title, pages, seen in [(1, "Basics", 48, -40), (2, "Sorting", 52, -33), (3, "Searching", 61, -26),
+                                  (4, "Graphs I", 44, -19), (5, "Graphs II", 39, -12), (6, "Dynamic Programming", 57, -3)]:
+        add("IMG0001", algo, f"Slides/IA{n:02d} - Lecture {n} - {title}.pdf", pages, seen)
+    add("IMG0001", algo, "Slides/IA02 - Lecture 2 - Sorting Supplement.pdf", 6, -32)
+    add("IMG0001", algo, "Slides/course-notes.pdf", 210, -40)
+    for n, seen in [(1, -36), (2, -29), (3, -22), (4, -15), (5, -1)]:
+        add("IMG0001", algo, f"Exercises/Tutorial {n:02d} - Exercise Sheet.pdf", 4, seen)
+        if n < 5:
+            add("IMG0001", algo, f"Exercises/Tutorial {n:02d} - Sample Solution.pdf", 5, seen + 3)
+    add("IMG0001", algo, "Exams/Endterm 2029.pdf", 14, -40)
+    add("IMG0001", algo, "Other/Organisation.pdf", 2, -40)
+    for n, seen in [(1, -30), (2, -23), (3, -16), (4, -9), (5, -2)]:
+        add("IMG0003", business, f"Slides/Lecture S{n:02d} - Session {n}.pdf", 30 + n, seen)
+        add("IMG0003", business, f"Exercises/Exercise S{n:02d} - Session {n}.pdf", 20 + n, seen)
+    add("IMG0003", business, "Other/Reading - Fictional (2001) - Effectuation.pdf", 19, -30)
+    planner_dir = case.planner_dir
+    planner_dir.joinpath("材料索引.json").write_text(json.dumps({"version": 1, "items": items, "sources": {}},
+                                                             ensure_ascii=False), encoding="utf-8")
+    def event(key, title, kind, url, due, details=None, completed=None):
+        return {"title": title, "course_key": key, "kind": kind, "url": url, "due_at": due, "completed": completed,
+                "grade": None, "details": details, "raw_due": None, "merge_key": None}
+    exercises = [("T05E01 - Fictional Encryption", -5), ("H05E01 - Fictional Macro Profiles", 4),
+                 ("H05E02 - Fictional Warehouse", 4), ("L05E01 - Quiz", -6), ("H04E01 - Fictional Bank", -3)]
+    sources = {
+        "moodle:deadlines": [event("IMG0003", "Task 5 - Fictional sustainability report", "assignment",
+                                   "https://www.moodle.tum.de/mod/assign/view.php?id=91", when(1, 2))],
+        "moodle:shorttest-900001": [event("IMG0001", "Short Test 1（虚构）", "exam",
+                                          "https://www.moodle.tum.de/mod/forum/discuss.php?d=91", when(2, 6),
+                                          "虚构说明：老师在论坛说明范围是第 1–4 讲，闭卷 45 分钟。")],
+        "artemis:901": [event("IMG0001", title, "assignment", f"https://artemis.tum.de/courses/901/exercises/{9100 + i}",
+                              when(days, 11), "参与：result；得分：100.0%" if days < 0 else None)
+                        for i, (title, days) in enumerate(exercises)],
+    }
+    planner_dir.joinpath("检查记录.json").write_text(json.dumps({"version": 1, "outbox": {}, "sent": {}, "thresholds": {},
+        "sources": {name: {"items": rows, "ok": True, "checked_at": when(0), "last_success": when(0), "error": None}
+                    for name, rows in sources.items()}}, ensure_ascii=False), encoding="utf-8")
+    planner_dir.joinpath("Artemis练习.json").write_text(json.dumps({"version": 1, "checks": {
+        "901:9100": {"at": when(-4), "title": "T05E01"}, "901:9104": {"at": when(-2), "title": "H04E01"}}}), encoding="utf-8")
+    # A finished check run whose course page names two dates the record lacks (漏录检查).
+    run = planner_dir / "检查" / (now.strftime("%Y-%m-%d") + "_120000_000000")
+    run.mkdir(parents=True)
+    later = lambda days: (now + timedelta(days=days)).strftime("%d.%m.%Y")
+    page = run / "moodle-900001-page.json"
+    page.write_text(json.dumps({"title": "Fictional course page", "links": [], "text":
+        f"### Short Tests\nThe dates for these tests are as follows:\n- Tue, {later(2)}, 6:30 - 7:30 PM\n"
+        f"- Tue, {later(40)}, 6:30 - 7:30 PM\nMid-term presentations: week of {later(16)}\n"}), encoding="utf-8")
+    run.joinpath("receipt.json").write_text(json.dumps({"pages": [
+        {"course_key": "IMG0001", "course_id": 900001, "paths": [str(page)]}]}), encoding="utf-8")
+    marks = {f"m:IMG0001:slides:{n}": {"state": "done", "at": when(-30 + 7 * n)} for n in (1, 2, 3)}
+    marks["x:IMG0001:sheet:1"] = {"state": "done", "at": when(-30)}
+    planner_dir.joinpath("清单进度.json").write_text(json.dumps({"version": 1, "marks": marks}), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=fixture.PORT)
@@ -135,6 +204,7 @@ def main():
     case = fixture.WebTest()
     case.setUp()
     artemis_demo(case)
+    board_demo(case)
     if args.stress:
         stress_plan(case)
     if args.interrupted:

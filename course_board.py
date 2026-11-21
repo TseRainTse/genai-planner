@@ -1,0 +1,439 @@
+"""Course board: per course, the dates, lectures (slides) and exercises still to study.
+
+Replaces the generated daily plan as the home page (2026-11-21 the user asked for it:
+the assistant cannot judge their level or urgency, so it only lists what exists and
+the user decides what to do first). Everything here is read from local files; nothing
+talks to Moodle or Artemis and opening the board never logs in:
+
+    <study root>\\课程对照表.md          courses, order, finished courses
+    <planner>\\规划设定.md               Chinese course names (optional)
+    <planner>\\材料索引.json             synced files (slides, exercise sheets, other)
+    <planner>\\检查记录.json             deadlines, tests, registrations, Artemis exercises
+    <planner>\\Artemis练习.json          the user's own Artemis ticks (artemis_checks)
+    <planner>\\清单进度.json             the user's own ticks for lectures and sheets
+
+Only set_mark() writes: lectures and sheets into 清单进度.json
+({"version": 1, "marks": {"<item id>": {"state": "done", "at": ISO}}}), Artemis
+exercises into Artemis练习.json, so the Artemis page and the board show the same tick.
+Writes are atomic and serialised; a damaged or unknown file is never overwritten.
+
+Item ids are stable across new file versions: a lecture is "m:<course>:slides:<n>",
+an exercise sheet "x:<course>:sheet:<n>", a file without a lecture/sheet number
+"m:" / "x:" + "<course>:f:<hash of its sync identity>", an Artemis exercise
+"a:<artemis course>:<exercise>". A tick stays when the teacher uploads a new version;
+the board then says "有新文件" instead of hiding it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path, PureWindowsPath
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import artemis_checks  # noqa: E402
+import course_map  # noqa: E402
+import local_lock  # noqa: E402
+import planner  # noqa: E402
+
+MARKS_FILE = "清单进度.json"
+MATERIALS_FILE = "材料索引.json"
+SETTINGS_FILE = "规划设定.md"
+NEW_DAYS = 7          # a file first seen this recently is "新"
+UPCOMING_DAYS = 14    # the strip at the top of the board
+# Files listed as lectures or sheets; anything else (yaml, sql, svg …) goes to "其他资料".
+DOCUMENTS = {".pdf", ".pptx", ".ppt", ".ipynb", ".zip", ".docx", ".doc"}
+# Moodle text snapshots (labels, pages) are kept for the nightly reader, not for studying.
+SNAPSHOT = re.compile(r"^(?:label|page) \[\d+\]\.md$", re.I)
+# Lecture / sheet numbers, tried in order on the file name without extension, e.g.
+# "Slide Set 3 – …", "Tutorial Notes - Tutorial 3", "Lecture S01 - Session 1", "FoP04 - …",
+# "DB-L02-ER", "DB_E01-Solution", "ds26w_hn__2_cardinality…", "ds26w-hn-01".
+NUMBERS = (
+    re.compile(r"(?:lectures?|lec|slide\s*set|slides|chapter|kapitel|tutorial|sheet|blatt|session|woche|week|übung)"
+               r"[\s_-]*0*(\d{1,2})(?!\d)", re.I),
+    re.compile(r"(?<![A-Za-z])(?:FoP|L|E|S|T)[\s_-]?0*(\d{1,2})(?!\d)"),
+    re.compile(r"(?:^|[\s_-])0*(\d{1,2})(?=[\s_.-]|$)"),
+)
+ARTEMIS_EXERCISE = re.compile(r"^https://artemis\.tum\.de/courses/(\d+)/exercises/(\d+)(?:[/?#]|$)")
+ITEM_ID = re.compile(r"^(?:[mx]:[A-Za-z0-9_-]{1,40}:(?:slides|sheet):\d{1,3}"
+                     r"|[mx]:[A-Za-z0-9_-]{1,40}:f:[0-9a-f]{16}|a:\d{1,9}:\d{1,12})$")
+EXERCISE_KINDS = ("assignment", "quiz", "project")
+# A check-record item without an exact time may still know its day: raw_due starting with "YYYY-MM-DD".
+DATE_ONLY = re.compile(r"\s*(\d{4}-\d{2}-\d{2})(?!\d)")
+WEEK_OF = re.compile(r"\s*\d{4}-\d{2}-\d{2}\s*那周")
+# Items with no date at all are still listed ("日期未定") when they are a test, registration or project.
+UNDATED_KINDS = ("exam", "registration", "withdrawal", "project")
+_lock = threading.Lock()
+
+
+class BoardError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- small helpers
+
+def _now(now=None) -> datetime:
+    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+
+
+def _parse(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+
+
+def _date_only(raw):
+    match = DATE_ONLY.match(raw) if isinstance(raw, str) else None
+    if not match:
+        return None
+    try:
+        return date.fromisoformat(match.group(1))
+    except ValueError:
+        return None
+
+
+def lecture_number(name: str) -> int | None:
+    """The lecture or sheet number in a file name, or None (pure)."""
+    stem = PureWindowsPath(name).stem
+    for pattern in NUMBERS:
+        match = pattern.search(stem)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _identity_hash(identity) -> str:
+    text = identity if isinstance(identity, str) else json.dumps(identity, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _kind_folder(path: str) -> str:
+    parts = PureWindowsPath(path).parts
+    lowered = [p.lower() for p in parts]
+    if "official" in lowered:
+        index = lowered.index("official")
+        if index + 1 < len(parts) - 1:
+            return parts[index + 1]
+    return "Other"
+
+
+def course_key(entry: dict) -> str:
+    return entry["folder"].split(" ", 1)[0]
+
+
+# ---------------------------------------------------------------- reading the sources
+
+def load_marks(root) -> dict:
+    path = Path(root) / MARKS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"version": 1, "marks": {}}
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise BoardError("清单进度.json 无法读取或已损坏，已停止写入以免覆盖。")
+    if (not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("marks"), dict)
+            or any(not isinstance(v, dict) for v in data["marks"].values())):
+        raise BoardError("清单进度.json 的格式不认识，已停止写入以免覆盖。")
+    return data
+
+
+def _course_names(root, warnings) -> dict:
+    """course_key → Chinese name from 规划设定.md (optional: without it the English name is used)."""
+    path = Path(root) / SETTINGS_FILE
+    if not path.exists():
+        return {}
+    try:
+        import study_settings
+        return {k: v["name"] for k, v in study_settings.load_settings(path)["courses"].items() if v.get("name")}
+    except (ValueError, OSError, KeyError, TypeError):
+        warnings.append("规划设定.md 暂时无法读取，课程名先用英文。")
+        return {}
+
+
+def _materials(root, warnings) -> list[dict]:
+    path = Path(root) / MATERIALS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        warnings.append("还没有材料索引：同步过课程资料后，课件和习题会出现在这里。")
+        return []
+    except (OSError, UnicodeDecodeError, ValueError):
+        warnings.append("材料索引暂时无法读取，课件和习题先不显示。")
+        return []
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("items"), dict):
+        warnings.append("材料索引的格式不认识，课件和习题先不显示。")
+        return []
+    seen, result = set(), []
+    for item in data["items"].values():
+        if (not isinstance(item, dict) or not item.get("current") or not isinstance(item.get("path"), str)
+                or not isinstance(item.get("course_key"), str)):
+            continue
+        place = os.path.normcase(item["path"])
+        if place in seen:  # one file shared by two sources (Entrepreneurship readings)
+            continue
+        seen.add(place)
+        result.append(item)
+    return result
+
+
+def _checks(root, warnings) -> tuple[dict, dict]:
+    """({key: grouped item}, raw sources) from 检查记录.json; empty with a warning when unreadable."""
+    try:
+        import study_check
+        data = study_check.read(root)
+        return study_check.grouped(data), data["sources"]
+    except (ValueError, OSError):
+        warnings.append("检查记录暂时无法读取，截止日期和 Artemis 练习先不显示。")
+        return {}, {}
+
+
+def _artemis_ticks(root, warnings) -> dict:
+    try:
+        checks = artemis_checks.load(root)["checks"]
+    except artemis_checks.CheckError as exc:
+        warnings.append(str(exc))
+        return {}
+    return {k: v for k, v in checks.items() if isinstance(v, dict)}
+
+
+# ---------------------------------------------------------------- building the board
+
+def _file_view(item, now) -> dict:
+    path = item["path"]
+    first = _parse(item.get("first_seen"))
+    return {"name": PureWindowsPath(path).name, "path": path, "folder": str(PureWindowsPath(path).parent),
+            "pages": item.get("page_count") if isinstance(item.get("page_count"), int) else None,
+            "first_seen": item.get("first_seen"), "updated_at": item.get("updated_at"),
+            "new": bool(first and now - first <= timedelta(days=NEW_DAYS)),
+            "missing": not Path(path).is_file()}
+
+
+def _mark_state(item, marks):
+    mark = marks.get(item["id"])
+    item["done"] = bool(mark and mark.get("state") == "done")
+    item["done_at"] = mark.get("at") if item["done"] else None
+    newest = max((_parse(f["first_seen"]) for f in item.get("files", []) if _parse(f["first_seen"])), default=None)
+    done_at = _parse(item["done_at"])
+    item["new"] = not item["done"] and any(f["new"] for f in item.get("files", []))
+    item["changed_since_done"] = bool(item["done"] and newest and done_at and newest > done_at)
+
+
+def _groups(files, key, kind, prefix, marks, now) -> list[dict]:
+    """Lecture or sheet rows: files sharing a number form one row, the others one row each."""
+    numbered, single = {}, []
+    for item in sorted(files, key=lambda i: (i.get("first_seen") or "", i["path"])):
+        number = lecture_number(item["path"])
+        if number is None:
+            single.append(item)
+        else:
+            numbered.setdefault(number, []).append(item)
+    label = "第 {} 讲" if kind == "slides" else "第 {} 次"
+    rows = [{"id": f"{prefix}:{key}:{kind}:{number}", "kind": kind, "number": number,
+             "label": label.format(number), "files": [_file_view(i, now) for i in items]}
+            for number, items in sorted(numbered.items())]
+    rows += [{"id": f"{prefix}:{key}:f:{_identity_hash(i.get('identity') or i['path'])}", "kind": kind,
+              "number": None, "label": PureWindowsPath(i["path"]).stem, "files": [_file_view(i, now)]}
+             for i in single]
+    for row in rows:
+        _mark_state(row, marks)
+    return rows
+
+
+def _date_view(item, names, ticks) -> dict:
+    view = {k: item.get(k) for k in ("key", "title", "kind", "due_at", "url", "completed", "details", "source", "raw_due")}
+    view["course_key"] = item.get("course_key")
+    view["course"] = names.get(item.get("course_key")) or item.get("course_key")
+    view["conflict"] = item.get("conflict") or []
+    match = ARTEMIS_EXERCISE.match(item.get("url") or "")
+    if match:
+        view["done"] = f"{int(match.group(1))}:{int(match.group(2))}" in ticks
+    return view
+
+
+def build(root, map_path=course_map.DEFAULT_MAP, *, now=None) -> dict:
+    """The whole board (read only)."""
+    root, now = Path(root), _now(now)
+    warnings = []
+    try:
+        entries = [e.to_dict() for e in course_map.load_course_map(map_path)]
+    except FileNotFoundError:
+        entries = []
+        warnings.append(f"没有找到课程对照表：{map_path}")
+    except (OSError, UnicodeDecodeError):
+        entries = []
+        warnings.append("课程对照表无法读取。")
+    try:
+        marks = load_marks(root)["marks"]
+    except BoardError as exc:
+        marks = {}
+        warnings.append(str(exc))
+    chinese = _course_names(root, warnings)
+    materials = _materials(root, warnings)
+    before = len(warnings)
+    grouped, sources = _checks(root, warnings)
+    checks_readable = len(warnings) == before
+    ticks = _artemis_ticks(root, warnings)
+
+    courses, order = {}, []
+    for entry in entries:
+        key = course_key(entry)
+        if key not in courses:
+            courses[key] = {"course_key": key, "name": chinese.get(key) or entry["title"].split(" (")[0],
+                            "english": entry["title"], "folder": entry["course_dir"], "completed": entry["completed"],
+                            "moodle_ids": [], "artemis_ids": []}
+            order.append(key)
+        course = courses[key]
+        course["completed"] = course["completed"] and entry["completed"]
+        for field, ids in (("moodle_id", "moodle_ids"), ("artemis_id", "artemis_ids")):
+            if entry[field] and entry[field] not in course[ids]:
+                course[ids].append(entry[field])
+    names = {k: c["name"] for k, c in courses.items()}
+    names.update({k: v for k, v in chinese.items() if k not in names})
+
+    by_course = {}
+    for item in materials:
+        by_course.setdefault(item["course_key"], []).append(item)
+
+    upcoming, horizon = [], now + timedelta(days=UPCOMING_DAYS)
+    today = planner.berlin_now(now).date()
+    dates_by_course = {}
+    for item in grouped.values():
+        if item.get("kind") == "grade":
+            continue
+        due = _parse(item.get("due_at"))
+        view = _date_view(item, names, ticks)
+        if due:
+            if due < now:
+                continue
+            view["sort_key"], soon = item["due_at"], due <= horizon
+        elif (day := _date_only(item.get("raw_due"))):
+            # Only the day is known, e.g. "2026-12-10（具体时刻待公告）", or only the week:
+            # "2026-12-14 那周（…）" (the Monday of that week), still listed until that Sunday.
+            week = bool(WEEK_OF.match(item["raw_due"]))
+            if day + timedelta(days=6 if week else 0) < today:
+                continue
+            view["date_only"] = day.isoformat()
+            if week:
+                view["week_of"] = True
+            view["sort_key"], soon = f"{day.isoformat()}T23:00:00+00:00", day <= today + timedelta(days=UPCOMING_DAYS)
+        elif item.get("kind") in UNDATED_KINDS and item.get("completed") is not True:
+            view["undated"], view["sort_key"], soon = True, "9999", False   # "日期未定", listed last
+        else:
+            continue
+        view["soon"] = soon
+        dates_by_course.setdefault(item.get("course_key"), []).append(view)
+    # A day-only note of something another source already gives with its exact time (same course,
+    # kind and Berlin day, e.g. the final exam from the forum and from TUMonline) is shown once.
+    for views in dates_by_course.values():
+        exact = {(v["kind"], planner.berlin_now(_parse(v["due_at"])).date().isoformat()) for v in views if v.get("due_at")}
+        views[:] = [v for v in views if not (v.get("date_only") and not v.get("week_of")
+                                             and (v["kind"], v["date_only"]) in exact)]
+    for key, views in dates_by_course.items():
+        if not (key in courses and courses[key]["completed"]):
+            upcoming += [v for v in views if v["soon"]]
+    upcoming.sort(key=lambda v: (v["sort_key"], v["title"]))
+
+    result = []
+    for key in order:
+        course = courses[key]
+        if course["completed"]:
+            continue
+        slides, sheets, other = [], [], []
+        for item in by_course.get(key, []):
+            name = PureWindowsPath(item["path"]).name
+            if SNAPSHOT.match(name):
+                continue
+            folder = _kind_folder(item["path"]).lower()
+            document = PureWindowsPath(name).suffix.lower() in DOCUMENTS
+            if folder == "slides" and document:
+                slides.append(item)
+            elif folder == "exercises" and document:
+                sheets.append(item)
+            else:
+                other.append(item)
+        lectures = _groups(slides, key, "slides", "m", marks, now)
+        exercises = _groups(sheets, key, "sheet", "x", marks, now)
+        artemis_rows = []
+        for artemis_id in course["artemis_ids"]:
+            for item in (sources.get(f"artemis:{artemis_id}") or {}).get("items", []):
+                match = ARTEMIS_EXERCISE.match(item.get("url") or "")
+                if item.get("kind") not in EXERCISE_KINDS or not match or int(match.group(1)) != artemis_id:
+                    continue
+                tick = ticks.get(f"{artemis_id}:{int(match.group(2))}")
+                artemis_rows.append({"id": f"a:{artemis_id}:{int(match.group(2))}", "kind": "artemis", "number": None,
+                                     "label": item["title"], "due_at": item.get("due_at"), "url": item.get("url"),
+                                     "details": item.get("details"), "files": [], "done": tick is not None,
+                                     "done_at": tick.get("at") if tick else None, "new": False,
+                                     "changed_since_done": False})
+        exercises += sorted(artemis_rows, key=lambda r: (r["due_at"] or "9999", r["label"]))
+        others = sorted((_file_view(i, now) for i in other), key=lambda f: (_kind_folder(f["path"]), f["name"].lower()))
+        for view in others:
+            view["group"] = _kind_folder(view["path"])
+        dates = sorted(dates_by_course.get(key, []), key=lambda v: (v["sort_key"], v["title"]))
+        result.append({**{k: course[k] for k in ("course_key", "name", "english", "folder", "moodle_ids", "artemis_ids")},
+                       "dates": dates, "slides": lectures, "exercises": exercises, "other": others,
+                       "stats": {"slides": {"done": sum(r["done"] for r in lectures), "total": len(lectures)},
+                                 "exercises": {"done": sum(r["done"] for r in exercises), "total": len(exercises)},
+                                 "new": sum(r["new"] for r in lectures + exercises)}})
+    # 漏录检查: dates the latest snapshots mention that the check record lacks (date_audit.py).
+    missing = []
+    if checks_readable:
+        try:
+            import date_audit
+            missing = date_audit.audit(root, grouped=grouped, now=now)["candidates"]
+        except Exception:
+            warnings.append("漏录检查暂时无法完成（检查快照或漏录忽略.json 读不了）。")
+        for candidate in missing:
+            candidate["course"] = names.get(candidate["course_key"]) or candidate["course_key"]
+    return {"generated_at": now.isoformat(timespec="seconds"), "upcoming": upcoming, "courses": result,
+            "possibly_missing": missing, "warnings": warnings, "new_days": NEW_DAYS, "upcoming_days": UPCOMING_DAYS}
+
+
+def _find(board, item_id):
+    for course in board["courses"]:
+        for row in course["slides"] + course["exercises"]:
+            if row["id"] == item_id:
+                return row
+    return None
+
+
+def set_mark(root, map_path, item_id, done, *, now=None) -> dict:
+    """Tick (done=True) or untick one lecture, sheet or Artemis exercise of the board."""
+    if not isinstance(item_id, str) or not ITEM_ID.match(item_id):
+        raise BoardError("清单项目编号无效。")
+    if not isinstance(done, bool):
+        raise BoardError("done 必须是 true 或 false。")
+    root = Path(root)
+    row = _find(build(root, map_path, now=now), item_id)
+    if row is None:
+        raise BoardError("清单里没有这一项，请刷新页面。")
+    if row["kind"] == "artemis":
+        _, course, exercise = item_id.split(":")
+        try:
+            checks = artemis_checks.set_done(root, int(course), int(exercise), done, row["label"][:artemis_checks.MAX_TITLE])
+        except artemis_checks.CheckError as exc:
+            raise BoardError(str(exc)) from None
+        entry = checks.get(int(exercise))
+        return {"item": item_id, "done": entry is not None, "at": entry.get("at") if entry else None}
+    at = _now(now).isoformat(timespec="seconds")
+    with _lock, local_lock.directory_lock(root / MARKS_FILE, wait=True):
+        data = load_marks(root)
+        if done:
+            data["marks"][item_id] = {"state": "done", "at": at}
+        elif data["marks"].pop(item_id, None) is None:
+            return {"item": item_id, "done": False, "at": None}
+        try:
+            planner._write_json(root / MARKS_FILE, data)
+        except planner.PlanError as exc:
+            raise BoardError(str(exc)) from None
+    return {"item": item_id, "done": done, "at": at if done else None}

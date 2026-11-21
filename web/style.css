@@ -477,10 +477,26 @@ a.week-day:hover { border-color: var(--accent); }
 .field { font: inherit; font-size: .9rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--bg); color: var(--text); min-width: 0; }
 .field:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.field:hover { border-color: var(--faint); }
+/* Drop-down boxes: no system arrow, a thin chevron drawn in the theme's colour instead. */
+select.field { appearance: none; cursor: pointer; padding-right: 30px; background-repeat: no-repeat;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-size: 5px 5px; background-position: calc(100% - 16px) 52%, calc(100% - 11px) 52%; }
+select.field option, select.field optgroup { background: var(--panel); color: var(--text); }
 textarea.field { resize: vertical; width: 100%; }
 .num-field { width: 6.5rem; }
-.picker { display: grid; gap: 8px; }
+.picker { display: grid; gap: 12px; }
 .picker .field { width: 100%; }
+.course-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.course-chip { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 13px; line-height: 1.3; text-align: left;
+  padding: 6px 13px 6px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+  cursor: pointer; transition: border-color .15s, background-color .15s, color .15s; }
+.course-chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--faint)); flex: none; }
+.course-chip:hover { color: var(--text); border-color: var(--c, var(--faint)); }
+.course-chip.on { color: var(--text); font-weight: 600; border-color: var(--c, var(--accent));
+  background: color-mix(in srgb, var(--c, var(--accent)) 16%, var(--panel)); }
+.course-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.picker-note { margin: 10px 0 0; }
 .goal-row { display: flex; justify-content: space-between; font-size: 13.5px; margin-top: 10px; }
 .goal-row:first-child { margin-top: 0; }
 .goal-row b { font-family: var(--digits); font-weight: 500; font-variant-numeric: lining-nums tabular-nums; }
@@ -606,3 +622,66 @@ table.records td.actions { white-space: nowrap; }
 .ex-tabs { contain: inline-size; }
 .ex-group + .ex-group { margin-top: 22px; }
 .ex-group-head { font-size: 1rem; margin: 0 0 8px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- course board (home) */
+.board-upcoming { padding: 12px 18px 8px; }
+.board-upcoming h2 { font-size: 1.05rem; margin: 0 0 4px; }
+.board-date { display: grid; grid-template-columns: 11.5em minmax(6em, 11em) minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline;
+  padding: 7px 0; border-top: 1px solid var(--line); }
+.board-date:first-of-type { border-top: 0; }
+.board-date.bare { grid-template-columns: 11.5em minmax(0, 1fr) auto; }
+.board-date .when { font-family: var(--digits); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.board-date .course { color: var(--c, var(--muted)); font-weight: 600; font-size: .9rem; }
+.board-date .what { min-width: 0; overflow-wrap: anywhere; }
+.board-date .what .chip { margin-left: 6px; }
+.board-date .left { white-space: nowrap; color: var(--muted); font-size: .85rem; }
+.board-date.soon .left { color: var(--accent); font-weight: 600; }
+.board-date.done .what { color: var(--muted); text-decoration: line-through; }
+.board-note { grid-column: 3 / -1; font-size: .85rem; color: var(--muted); }
+.board-date.bare .board-note { grid-column: 2 / -1; }
+.board-note summary { cursor: pointer; width: fit-content; }
+.board-note p { margin: 4px 0 0; white-space: pre-wrap; }
+.board-course { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c, var(--line));
+  border-radius: 14px; margin-bottom: 10px; }
+.board-course > summary { cursor: pointer; padding: 12px 18px; display: flex; flex-wrap: wrap; gap: 4px 14px;
+  align-items: baseline; list-style: none; }
+.board-course > summary::-webkit-details-marker { display: none; }
+.board-course > summary::before { content: "▸"; color: var(--faint); width: .8em; }
+.board-course[open] > summary::before { content: "▾"; }
+.board-name { font-family: var(--serif); font-weight: 600; font-size: 1.08rem; }
+.board-stats { font-family: var(--digits); font-variant-numeric: tabular-nums; }
+.board-next { color: var(--muted); font-size: .85rem; flex-basis: 100%; padding-left: calc(.8em + 14px); }
+.board-body { padding: 0 18px 14px; }
+.board-section h3 { font-size: .85rem; color: var(--muted); margin: 14px 0 2px; font-weight: 600; letter-spacing: .02em; }
+.board-section .empty { padding: 8px 0; text-align: left; font-size: .9rem; }
+.board-row { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.board-section h3 + .board-row { border-top: 0; }
+.board-main { flex: 1; min-width: 0; }
+.board-title { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.board-title b { font-weight: 600; }
+.board-row.done .board-title { color: var(--muted); }
+.board-files { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.board-files div { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+.board-row .btn.tiny { flex: none; }
+.mark { flex: none; min-width: 4.6em; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted);
+  border-radius: 999px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: .85rem; }
+.mark:hover:not(:disabled) { border-color: var(--ok); color: var(--ok); }
+.mark.on { background: var(--ok-soft); color: var(--ok); border-color: transparent; font-weight: 600; }
+.mark:disabled { opacity: .6; cursor: default; }
+.board-other { margin-top: 12px; font-size: .9rem; }
+.board-other summary { cursor: pointer; color: var(--muted); width: fit-content; }
+.board-other ul { margin: 6px 0 0; padding-left: 1.2em; color: var(--muted); }
+@media (max-width: 760px) {
+  /* course on its own line, then date and time left, then the item */
+  .board-date, .board-date.bare { grid-template-columns: minmax(0, 1fr) auto; }
+  .board-date .course { grid-column: 1 / -1; order: -1; }
+  .board-date .when { grid-column: 1; }
+  .board-date .left { grid-column: 2; text-align: right; }
+  .board-date .what { grid-column: 1 / -1; order: 1; }
+  .board-date .board-note, .board-date.bare .board-note { grid-column: 1 / -1; order: 2; }
+  .board-next { padding-left: 0; }
+}
+.board-missing { padding: 12px 18px 8px; border-color: var(--warn); }
+.board-missing h2 { font-size: 1.05rem; margin: 0 0 4px; }
+.board-missing > p { margin: 0 0 6px; }
+.board-miss .what div + div { margin-top: 2px; }

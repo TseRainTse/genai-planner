@@ -1,0 +1,265 @@
+"""Offline tests for the course board (course_board.py). Run with the project's Python and -I.
+
+Everything is fictional and lives in the system temp folder; nothing talks to Moodle or Artemis.
+"""
+
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+sys.path.insert(0, str(ROOT))
+SPEC = importlib.util.spec_from_file_location("course_board", ROOT / "course_board.py")
+board = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = board
+SPEC.loader.exec_module(board)
+
+NOW = datetime(2030, 11, 10, 12, 0, tzinfo=timezone.utc)
+
+
+def stamp(delta_days):
+    return (NOW + timedelta(days=delta_days)).isoformat(timespec="seconds")
+
+
+class BoardTest(unittest.TestCase):
+    def setUp(self):
+        saved_mkdir = os.mkdir
+        with patch("tempfile._os.mkdir", side_effect=lambda path, mode=0o777, **kwargs:
+                   saved_mkdir(path, 0o777, **kwargs)):
+            self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.map_path = self.tmp / "课程对照表.md"
+        shutil.copy(FIXTURES / "course_map.md", self.map_path)
+        self.planner = self.tmp / "Planner"
+        self.planner.mkdir()
+        semester = self.tmp / "Semester 1 (WS 2030-31)"
+        self.algo = semester / "IMG0001 Imaginary Algorithms" / "Official"
+        self.business = semester / "IMG0003 Fictional Business" / "Official"
+        self.items = {}
+        self.add("IMG0001", self.algo / "Slides" / "IA01 - Lecture 1 - Basics.pdf", 30, -40)
+        self.add("IMG0001", self.algo / "Slides" / "Lecture 1 - Supplement.pdf", 4, -39)
+        self.add("IMG0001", self.algo / "Slides" / "Slide Set 2 – Sorting.pdf", 41, -2)
+        self.add("IMG0001", self.algo / "Slides" / "course-notes.pdf", 200, -40)
+        self.add("IMG0001", self.algo / "Slides" / "dataset.sql", None, -2)
+        self.add("IMG0001", self.algo / "Exercises" / "Tutorial 01 - Exercise Sheet.pdf", 3, -30)
+        self.add("IMG0001", self.algo / "Exercises" / "Tutorial Notes - Tutorial 1.pdf", 2, -28)
+        self.add("IMG0001", self.algo / "Exercises" / "ia-sheet-02.pdf", 3, -1)
+        self.add("IMG0001", self.algo / "Exams" / "Endterm 2029.pdf", 12, -40)
+        self.add("IMG0001", self.algo / "Other" / "label [12345].md", None, -40)
+        self.add("IMG0003", self.business / "Slides" / "Lecture S01 - Session 1.pdf", 20, -20)
+        self.add("IMG0002", self.tmp / "Semester 1 (WS 2030-31)" / "IMG0002 Pretend Physics" / "Official"
+                 / "Slides" / "Lecture 1.pdf", 10, -60)
+        self.write_materials()
+        sources = {
+            "moodle:deadlines": [
+                self.event("IMG0001", "Sheet 2 is due", "assignment", "https://www.moodle.tum.de/mod/assign/view.php?id=1", stamp(2)),
+                self.event("IMG0001", "Old sheet", "assignment", "https://www.moodle.tum.de/mod/assign/view.php?id=2", stamp(-1)),
+                self.event("IMG0003", "Task far away", "assignment", "https://www.moodle.tum.de/mod/assign/view.php?id=3", stamp(30)),
+                self.event("IMG0002", "Finished course item", "assignment", "https://www.moodle.tum.de/mod/assign/view.php?id=4", stamp(3)),
+                self.event("IMG0001", "Grade", "grade", "https://www.moodle.tum.de/grade/report/user/index.php?id=900001", stamp(1)),
+            ],
+            "artemis:901": [
+                self.event("IMG0001", "H02E01 - Fictional Queue", "assignment", "https://artemis.tum.de/courses/901/exercises/77", stamp(5)),
+                self.event("IMG0001", "L01E01 - Quiz", "quiz", "https://artemis.tum.de/courses/901/exercises/70", stamp(-20)),
+                self.event("IMG0001", "Short Test Registration", "registration", "https://artemis.tum.de/courses/901/exercises/71", stamp(1)),
+            ],
+        }
+        data = {"version": 1, "outbox": {}, "sent": {}, "thresholds": {},
+                "sources": {name: {"items": items, "ok": True, "checked_at": stamp(0), "last_success": stamp(0), "error": None}
+                            for name, items in sources.items()}}
+        (self.planner / "检查记录.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        (self.planner / "Artemis练习.json").write_text(json.dumps(
+            {"version": 1, "checks": {"901:70": {"at": stamp(-19), "title": "L01E01 - Quiz"}}}), encoding="utf-8")
+
+    def add(self, key, path, pages, first_seen, identity=None):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"%PDF-1.4 fictional\n")
+        number = len(self.items)
+        self.items[f"id{number}"] = {"id": f"id{number}", "current": True, "course_key": key, "path": str(path),
+                                     "identity": identity or json.dumps([1, number, "", path.name]),
+                                     "page_count": pages, "first_seen": stamp(first_seen), "status": "pending"}
+
+    def write_materials(self):
+        (self.planner / "材料索引.json").write_text(json.dumps({"version": 1, "items": self.items, "sources": {}},
+                                                               ensure_ascii=False), encoding="utf-8")
+
+    @staticmethod
+    def event(key, title, kind, url, due):
+        return {"title": title, "course_key": key, "kind": kind, "url": url, "due_at": due, "completed": None,
+                "grade": None, "details": None, "raw_due": None, "merge_key": None}
+
+    def build(self, **kwargs):
+        return board.build(self.planner, self.map_path, now=kwargs.pop("now", NOW), **kwargs)
+
+    def course(self, data, key):
+        return next(c for c in data["courses"] if c["course_key"] == key)
+
+    def files(self):
+        return {str(p): p.read_bytes() for p in self.planner.rglob("*") if p.is_file()}
+
+    # ------------------------------------------------------------ pure helpers
+
+    def test_lecture_numbers_from_real_world_file_names(self):
+        cases = {"ItI2627 L02 Control Structures-Students.pdf": 2, "FoP04 - OOP 1 - T04 OOP1.pdf": 4,
+                 "Fop Slides5.pdf": 5, "Slide Set 3 – Binary Systems - lec03 2627.pdf": 3, "lec01 2627.pdf": 1,
+                 "Tutorial Notes - Tutorial 3.pdf": 3, "ds26w_hn__2_cardinality_combinatorics_en_20261020-0934.pdf": 2,
+                 "ds26w-hn-01.pdf": 1, "DB-L02-ER-ERE.pdf": 2, "DB_E01-Solution.pdf": 1, "2026 analysis chapter 4_1.pdf": 4,
+                 "sheet 4.pdf": 4, "Lecture S01 - Intro_Guest_Lecture_Oct_2026.pdf": 1, "Lecture S05 - Zahra et al. (2009).pdf": 5,
+                 "Exercise S02 - 1 Assess your knowledge.pdf": 2, "GenAI_Tutorial02.zip": 2, "Lectures 04  05 - LLM Agents.pdf": 4,
+                 "lecture-notes.pdf": None, "CS-ErdToRel.pdf": None, "Grading_criteria.pdf": None}
+        for name, number in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(board.lecture_number(name), number)
+
+    # ------------------------------------------------------------ building
+
+    def test_lectures_and_sheets_are_grouped_by_number(self):
+        data = self.build()
+        self.assertEqual(data["warnings"], [])
+        algo = self.course(data, "IMG0001")
+        self.assertEqual(algo["name"], "Imaginary Algorithms")  # no 规划设定.md: the English name
+        self.assertEqual([r["label"] for r in algo["slides"]], ["第 1 讲", "第 2 讲", "course-notes"])
+        self.assertEqual([f["name"] for f in algo["slides"][0]["files"]],
+                         ["IA01 - Lecture 1 - Basics.pdf", "Lecture 1 - Supplement.pdf"])
+        self.assertEqual(algo["slides"][0]["id"], "m:IMG0001:slides:1")
+        self.assertTrue(algo["slides"][2]["id"].startswith("m:IMG0001:f:"))
+        sheets = [r for r in algo["exercises"] if r["kind"] == "sheet"]
+        self.assertEqual([(r["label"], len(r["files"])) for r in sheets], [("第 1 次", 2), ("第 2 次", 1)])
+        # Not a document, an old exam, or a Moodle text snapshot: "其他资料", snapshots hidden.
+        self.assertEqual(sorted(f["name"] for f in algo["other"]), ["Endterm 2029.pdf", "dataset.sql"])
+        self.assertEqual(algo["stats"], {"slides": {"done": 0, "total": 3}, "exercises": {"done": 1, "total": 4}, "new": 2})
+
+    def test_new_flags_follow_first_seen(self):
+        algo = self.course(self.build(), "IMG0001")
+        self.assertEqual([r["new"] for r in algo["slides"]], [False, True, False])
+        self.assertTrue(self.course(self.build(now=NOW + timedelta(days=10)), "IMG0001")["slides"][1]["new"] is False)
+
+    def test_two_moodle_rows_of_one_folder_are_one_course_and_finished_courses_are_left_out(self):
+        data = self.build()
+        self.assertEqual([c["course_key"] for c in data["courses"]], ["IMG0001", "IMG0003"])
+        self.assertEqual(self.course(data, "IMG0003")["moodle_ids"], [900003, 900004])
+
+    def test_dates_upcoming_and_per_course(self):
+        data = self.build()
+        self.assertEqual([u["title"] for u in data["upcoming"]],
+                         ["Short Test Registration", "Sheet 2 is due", "H02E01 - Fictional Queue"])
+        algo = self.course(data, "IMG0001")
+        self.assertEqual([d["title"] for d in algo["dates"]],
+                         ["Short Test Registration", "Sheet 2 is due", "H02E01 - Fictional Queue"])
+        self.assertEqual(self.course(data, "IMG0003")["dates"][0]["title"], "Task far away")
+        self.assertIs(data["upcoming"][2]["done"], False)
+
+    def test_tests_known_only_by_day_or_not_dated_yet_are_listed(self):
+        path = self.planner / "检查记录.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows = [
+            dict(self.event("IMG0001", "Bonus Test 3", "exam", "https://www.moodle.tum.de/course/view.php?id=900001", None),
+                 raw_due="2030-11-20（课程主页只写了日期）", merge_key="bt3"),
+            dict(self.event("IMG0001", "Bonus Test 1", "exam", "https://www.moodle.tum.de/course/view.php?id=900001", None),
+                 raw_due="2030-11-01（已经过去）", merge_key="bt1"),
+            dict(self.event("IMG0001", "Short Test 2", "exam", "https://www.moodle.tum.de/course/view.php?id=900001", None),
+                 raw_due="日期待公布", merge_key="st2"),
+            dict(self.event("IMG0001", "Seat confirmed", "registration", "https://www.moodle.tum.de/course/view.php?id=900001", None),
+                 raw_due="Registration editable until 2031-02-01", completed=True, merge_key="seat"),
+            dict(self.event("IMG0001", "Scope note", "notice", "https://www.moodle.tum.de/course/view.php?id=900001", None),
+                 merge_key="note"),
+            dict(self.event("IMG0001", "Mid-term presentation", "project", "https://www.moodle.tum.de/course/view.php?id=900001", None),
+                 raw_due="2030-11-04 那周（具体哪天待定）", merge_key="mid"),  # that week is still running on 11/10
+            dict(self.event("IMG0001", "Assignment 1", "assignment", "https://www.moodle.tum.de/course/view.php?id=900001", None),
+                 raw_due="2030-10-28 那周", merge_key="a1"),                   # over
+            # The final exam: TUMonline gives the time, the forum only the day; shown once.
+            dict(self.event("IMG0001", "Final exam", "exam", "https://campus.tum.de/tumonline/", "2031-02-17T13:00:00+01:00"),
+                 merge_key="final-exact"),
+            dict(self.event("IMG0001", "Final exam date", "exam", "https://www.moodle.tum.de/mod/forum/discuss.php?d=9", None),
+                 raw_due="2031-02-17（时刻未公布）", merge_key="final-day"),
+        ]
+        data["sources"]["moodle:tests-900001"] = {"items": rows, "ok": True, "checked_at": stamp(0),
+                                                  "last_success": stamp(0), "error": None}
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        result = self.build()
+        dates = self.course(result, "IMG0001")["dates"]
+        shown = [(d["title"], d.get("due_at"), d.get("date_only"), d.get("undated", False)) for d in dates]
+        self.assertIn(("Bonus Test 3", None, "2030-11-20", False), shown)
+        self.assertIn(("Short Test 2", None, None, True), shown)
+        mid = next(d for d in dates if d["title"] == "Mid-term presentation")
+        self.assertEqual((mid["date_only"], mid.get("week_of")), ("2030-11-04", True))
+        self.assertNotIn("Assignment 1", [d["title"] for d in dates])
+        self.assertEqual(shown[-1][0], "Short Test 2")  # no date at all: listed last
+        titles = [d["title"] for d in dates]
+        for hidden in ("Bonus Test 1", "Seat confirmed", "Scope note", "Final exam date"):
+            self.assertNotIn(hidden, titles)
+        self.assertIn("Final exam", titles)
+        self.assertIn("Bonus Test 3", [u["title"] for u in result["upcoming"]])  # 10 days ahead
+        self.assertNotIn("Short Test 2", [u["title"] for u in result["upcoming"]])
+
+    def test_artemis_exercises_come_from_the_check_record_with_the_users_ticks(self):
+        rows = [r for r in self.course(self.build(), "IMG0001")["exercises"] if r["kind"] == "artemis"]
+        self.assertEqual([(r["id"], r["label"], r["done"]) for r in rows],
+                         [("a:901:70", "L01E01 - Quiz", True), ("a:901:77", "H02E01 - Fictional Queue", False)])
+
+    def test_building_writes_nothing(self):
+        before = self.files()
+        self.build()
+        self.assertEqual(before, self.files())
+
+    def test_unreadable_sources_become_warnings(self):
+        (self.planner / "检查记录.json").write_text("{broken", encoding="utf-8")
+        (self.planner / "材料索引.json").write_text("{broken", encoding="utf-8")
+        data = self.build()
+        self.assertEqual(len(data["warnings"]), 2)
+        self.assertEqual(self.course(data, "IMG0001")["slides"], [])
+
+    # ------------------------------------------------------------ marks
+
+    def test_marks_are_saved_and_survive_a_new_file_in_the_same_lecture(self):
+        result = board.set_mark(self.planner, self.map_path, "m:IMG0001:slides:2", True, now=NOW)
+        self.assertEqual(result, {"item": "m:IMG0001:slides:2", "done": True, "at": NOW.isoformat(timespec="seconds")})
+        stored = json.loads((self.planner / board.MARKS_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(stored["marks"]["m:IMG0001:slides:2"]["state"], "done")
+        row = self.course(self.build(), "IMG0001")["slides"][1]
+        self.assertEqual((row["done"], row["new"], row["changed_since_done"]), (True, False, False))
+        # The teacher uploads a corrected version under a new name: still lecture 2, the tick stays.
+        self.add("IMG0001", self.algo / "Slides" / "Slide Set 2 – Sorting (corrected).pdf", 42, 1)
+        self.write_materials()
+        row = self.course(self.build(now=NOW + timedelta(days=2)), "IMG0001")["slides"][1]
+        self.assertEqual((row["done"], row["changed_since_done"], len(row["files"])), (True, True, 2))
+        board.set_mark(self.planner, self.map_path, "m:IMG0001:slides:2", False, now=NOW)
+        self.assertEqual(json.loads((self.planner / board.MARKS_FILE).read_text(encoding="utf-8"))["marks"], {})
+
+    def test_only_items_on_the_board_can_be_marked(self):
+        for item in ("m:IMG0001:slides:9", "x:IMG0002:slides:1", "m:IMG0001:other", "../x", 7, None):
+            with self.subTest(item=item), self.assertRaises(board.BoardError):
+                board.set_mark(self.planner, self.map_path, item, True, now=NOW)
+        with self.assertRaises(board.BoardError):
+            board.set_mark(self.planner, self.map_path, "m:IMG0001:slides:1", "yes", now=NOW)
+        self.assertFalse((self.planner / board.MARKS_FILE).exists())
+
+    def test_artemis_ticks_are_written_to_the_artemis_file(self):
+        result = board.set_mark(self.planner, self.map_path, "a:901:77", True, now=NOW)
+        self.assertTrue(result["done"])
+        checks = json.loads((self.planner / "Artemis练习.json").read_text(encoding="utf-8"))["checks"]
+        self.assertEqual(checks["901:77"]["title"], "H02E01 - Fictional Queue")
+        self.assertFalse((self.planner / board.MARKS_FILE).exists())
+        self.assertFalse(board.set_mark(self.planner, self.map_path, "a:901:70", False, now=NOW)["done"])
+
+    def test_a_damaged_marks_file_is_never_overwritten(self):
+        path = self.planner / board.MARKS_FILE
+        path.write_text('{"version": 9, "marks": {}}', encoding="utf-8")
+        data = self.build()
+        self.assertTrue(any("清单进度.json" in w for w in data["warnings"]))
+        with self.assertRaises(board.BoardError):
+            board.set_mark(self.planner, self.map_path, "m:IMG0001:slides:1", True, now=NOW)
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"version": 9, "marks": {}}')
+
+
+if __name__ == "__main__":
+    unittest.main()

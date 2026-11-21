@@ -350,6 +350,31 @@ class WebTest(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(self.post("/api/artemis/check", body)[0], 400)
 
+    def test_course_board_reads_local_files_and_marks_without_calling_tools(self):
+        slides = self.tmp / "Semester 1 (WS 2030-31)" / "IMG0001 Imaginary Algorithms" / "Official" / "Slides"
+        slides.mkdir(parents=True)
+        (slides / "Lecture 1 - Basics.pdf").write_bytes(b"%PDF fictional")
+        item = {"id": "m1", "current": True, "course_key": "IMG0001", "path": str(slides / "Lecture 1 - Basics.pdf"),
+                "identity": '[900001,1,"","Lecture 1 - Basics.pdf"]', "page_count": 12,
+                "first_seen": "2030-10-01T10:00:00+00:00", "status": "pending"}
+        (self.planner_dir / "材料索引.json").write_text(json.dumps({"version": 1, "items": {"m1": item}}), encoding="utf-8")
+        status, data = self.get("/api/board")
+        self.assertEqual(status, 200)
+        algo = next(c for c in data["courses"] if c["course_key"] == "IMG0001")
+        self.assertEqual([(r["id"], r["done"]) for r in algo["slides"]], [("m:IMG0001:slides:1", False)])
+        status, data = self.post("/api/board/mark", {"item": "m:IMG0001:slides:1", "done": True})
+        self.assertEqual((status, data["done"]), (200, True))
+        stored = json.loads((self.planner_dir / "清单进度.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(stored["marks"]), ["m:IMG0001:slides:1"])
+        self.assertEqual(self.post("/api/board/mark", {"item": "m:IMG0001:slides:7", "done": True})[0], 400)
+        self.assertEqual(self.post("/api/board/mark", {"item": "m:IMG0001:slides:1", "done": "yes"})[0], 400)
+        self.assertEqual(self.get("/api/board")[1]["possibly_missing"], [])  # no check snapshots yet
+        status, data = self.post("/api/board/dismiss", {"id": "0123456789ab"})
+        self.assertEqual(status, 400)
+        self.assertIn("不在当前的可能漏录里", data["error"])
+        self.assertFalse((self.planner_dir / "漏录忽略.json").exists())
+        self.assertEqual(self.calls, [])  # the board never logs in or calls Moodle/Artemis
+
     def test_damaged_artemis_ticks_are_never_overwritten(self):
         path = self.planner_dir / "Artemis练习.json"
         path.write_text("{broken", encoding="utf-8")

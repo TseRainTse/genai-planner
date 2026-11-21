@@ -43,6 +43,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 import artemis_checks
+import course_board
 import course_map
 import focus
 import planner
@@ -212,6 +213,33 @@ class Api:
             raise BadRequest("这个操作会写入文件，需要先在界面里确认。")
 
     # -- endpoints -----------------------------------------------------------
+
+    async def boarded(self, function, *args):
+        """Course board: local files only (no tools, no login); its problems become readable 400s."""
+        def work():
+            try:
+                return function(self.planner_dir, self.map_path, *args)
+            except course_board.BoardError as exc:
+                raise BadRequest(str(exc))
+        return await run_in_threadpool(work)
+
+    async def board(self, request: Request):
+        return await self.boarded(course_board.build)
+
+    async def board_mark(self, request: Request):
+        data = await self.body(request)
+        return await self.boarded(course_board.set_mark, data.get("item"), data.get("done"))
+
+    async def board_dismiss(self, request: Request):
+        """漏录检查: the user says a flagged date is not an assessment (writes 漏录忽略.json only)."""
+        data = await self.body(request)
+        import date_audit
+        def work():
+            try:
+                return date_audit.dismiss(self.planner_dir, [data.get("id")], "在课程清单页标为不是考核")
+            except date_audit.AuditError as exc:
+                raise BadRequest(str(exc))
+        return await run_in_threadpool(work)
 
     async def plan(self, request: Request):
         day = request.query_params.get("date") or None
@@ -605,6 +633,9 @@ def create_app(tools: dict, *, token: str, port: int, map_path: Path = course_ma
     routes = [
         Route("/api/alive", AliveApp(presence)),
         Route("/api/version", _endpoint(lambda request: version(web_dir))),
+        Route("/api/board", _endpoint(api.board)),
+        Route("/api/board/mark", _endpoint(api.board_mark), methods=["POST"]),
+        Route("/api/board/dismiss", _endpoint(api.board_dismiss), methods=["POST"]),
         Route("/api/plan", _endpoint(api.plan)),
         Route("/api/progress", _endpoint(api.progress), methods=["POST"]),
         Route("/api/focus", _endpoint(api.focus_state)),

@@ -95,13 +95,15 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `moodle_render.py` | HTML 转结构化文字、Markdown 表格、纯文字标签与课程顺序 |
 | `artemis.py` | Artemis 客户端：TUM ID 密码登录、课程、讲座附件、下载；复用 `moodle_sync` 同步 |
 | `moodle_web.py` | 本机网页界面的后端：Starlette JSON 接口，只听 127.0.0.1，调用与 MCP 相同的带保护工具 |
+| `course_board.py` | 课程清单（首页）：按课程列日期、讲次课件、习题和其他资料；只读本地文件（对照表、材料索引、检查记录、Artemis 勾选），`set_mark()` 只写 `<学习根目录>\Planner\清单进度.json`（Artemis 练习写 `Artemis练习.json`）；不连 Moodle/Artemis |
+| `date_audit.py` | 漏录检查：读最新一次检查的课程主页、公告和老师/助教帖子快照，找出提到了、但 `检查记录.json` 里没有的考核类日期；只找线索不录入，唯一写入是 `<学习根目录>\Planner\漏录忽略.json` |
 | `focus.py` | 番茄钟和专注统计：`<学习根目录>\Planner\专注记录.json` 里的计时状态、记录和设置；统计是纯函数 `compute_stats()`；不连 Moodle/Artemis |
 | `artemis_checks.py` | Artemis 练习页上用户自己的勾选：`<学习根目录>\Planner\Artemis练习.json`（键 `<课程id>:<练习id>`），原子写入、损坏拒写；不连 Artemis |
 | `planner.py` | 学习计划文件：读取每晚任务写的计划和状态，写入网页上的打勾记录（`进度.json`）；命令 `debt`（欠账）、`validate`（检查计划）；不连 Moodle/Artemis |
 | `practice.py` | Java 练习题：在临时目录编译 `src\`（或 `--solution` 时 `答案\`）和 `test\`，用 JUnit 5 跑测试并输出 JSON；`--init-runner` 生成 `运行测试.bat` |
 | `docs/nightly-plan/` | 每晚学习计划（进阶、可选）：设置方法 `README.md`、给定时任务看的 `每晚任务说明.md`、`规划设定.模板.md`；各人复制到本机后修改 |
 | `course_map.py` | 解析 `<学习根目录>\课程对照表.md`：每门课的本地文件夹、Moodle/Artemis 编号和同步目标 |
-| `web/` | 网页界面前端（`index.html`、`app.js`、`style.css`，纯原生 JS，无外部资源）；首页是今日计划，暖色浅色/深色两套主题 |
+| `web/` | 网页界面前端（`index.html`、`app.js`、`style.css`，纯原生 JS，无外部资源）；首页是课程清单（`#/`），旧的每日计划在「历史计划」（`#/history`），暖色浅色/深色两套主题 |
 | `moodle-ui.bat` | 双击启动网页界面（`tum_moodle_auto.py ui`），关窗口即退出；有终端窗口，排查问题时用 |
 | `app_window.py` | 桌面快捷方式启动网页界面（`ui --app`）：没有终端，页面在用户的 Chrome 里开新标签页；单实例、提示框、日志、创建快捷方式 |
 | `web/app.ico`、`web/icon.png` | 程序图标（2026-10-23 用户选定：TUM 蓝平滑圆角方块 + 白色学士帽 + 金色流苏，扁平简洁），快捷方式和页面图标用；ico 含 16–256 像素 |
@@ -118,6 +120,8 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `tests/test_artemis.py` | Artemis 离线测试：解析、网址白名单、登录只试一次、401 重登一次、脱敏、下载、同步，样例在 `tests/fixtures/artemis/` |
 | `tests/test_web.py` | 网页接口离线测试：令牌/Host/Origin 校验、路由参数、确认才写入、打开文件夹限制、串行执行 |
 | `tests/test_course_map.py` | 对照表解析离线测试，虚构样例 `tests/fixtures/course_map.md` |
+| `tests/test_course_board.py` | 课程清单离线测试：讲次/习题编号识别、分组、其他资料、日期、Artemis 勾选、标记写入与新版本后保留、损坏不覆盖、只读 |
+| `tests/test_date_audit.py` | 漏录检查离线测试：各种日期写法、列表引导句、某周、学生帖子不算、只读最新完成的检查、忽略与损坏不覆盖 |
 | `tests/test_focus.py` | 番茄钟离线测试：暂停不计时、晚看时按真实结束时刻记录、自动休息与长休息、提前结束/放弃、跨午夜拆分、统计口径、补录不重叠、导入导出、网页路由 |
 | `tests/test_planner.py` | 计划文件离线测试：选哪天、之前没完成的任务、打勾校验与原子写入、损坏不覆盖、欠账与 `carry_of`、计划检查，样例在 `tests/fixtures/planner/` |
 | `tests/test_practice.py` | `practice.py` 测试：真实编译一道小题（需 javac/java 和 JUnit jar，缺了就跳过），框架/答案结果、编译错误、`运行测试.bat` 格式 |
@@ -276,7 +280,8 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
    - 同步确认框按预览结果说明会下载多少个文件；「项」指每门课的 Moodle 或 Artemis 一行，不是文件数（以前写错过）。
    - 同步目标来自 `course_map.py` 解析的对照表：Moodle 和 Artemis 都是 `<学期>\<课程文件夹>\Official`（Moodle 可用行里
      `→` 指定别的子目录，现在的对照表没有用）；单文件下载默认放该课 `_Inbox\`。对照表格式变了要同步改 `course_map.py` 和样例。
-   - **今日计划**（2026-10-22 重做界面时加入，是首页 `#/`；截止日期移到 `#/deadlines`，某天的计划是 `#/plan/<日期>`）：
+   - **课程清单**（2026-11-21 用户要求，取代今日计划成为首页 `#/`，见第 12 项）。
+   - **今日计划**（2026-10-22 重做界面时加入，曾是首页；2026-11-21 起在「历史计划」`#/history`；截止日期移到 `#/deadlines`，某天的计划是 `#/plan/<日期>`）：
      `GET /api/plan?date=` 和 `POST /api/progress {date, task, state}` 只经 `planner.py` 读写规划文件夹（默认
      `<学习根目录>\Planner`，`--planner` 可改），**不调用工具、不登录**，所以打开首页不需要联网。打勾可随时改，不需要 `confirm`，
      但只接受计划里真实存在的任务编号，`dropped`（不再补）只对 `origin: "debt"` 的任务。格式见第 10 项。
@@ -397,6 +402,9 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
       task: {course_key, course, title, plan_date, plan_task}, reason?, note?, auto_stopped?}`；`reason` 为 phone/social/tired/errand/other。
       `task.plan_date/plan_task` 关联计划任务，计划页据此显示「已专注 N 分钟」（`Api.add_focus_time` 调 `focus.plan_seconds()`，只读）。
       课程名取对照表文件夹名（如 `INHN0002 Fundamentals of Programming` → Fundamentals of Programming），另加「科研」「其他」。
+      **番茄钟页只选课程**（2026-11-21 用户要求，原来的下拉框混着计划任务、太丑）：「专注于」是一排课程按钮（带课程色圆点，再点一次取消），
+      下面一个可选的「具体在做什么」；不再列出计划任务。从历史计划页「专注这项」带来的任务，在课程不变时仍保留 `plan_task` 关联。
+      全站 `select.field` 去掉系统箭头，改成主题色的细箭头。
     - 写入用 `planner._write_json`（临时文件 + `os.replace`），并以 `local_lock.directory_lock(<文件路径>, wait=True)` 跨进程串行；
       文件损坏或版本不认识时拒绝写入。删除记录、导入备份需要 `confirm: true`；导入只添加（同 id 或时间重叠的跳过）。
     - 提醒：Web Audio 生成的提示音 + 浏览器通知（点「开始」时请求权限）。通知权限按「地址+端口」记，所以 `ui` 现在优先用固定端口
@@ -405,6 +413,43 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
     - 2026-10-23 验证：离线测试通过；用虚构数据（`tests/preview_offline.py`）在浏览器里走过开始/暂停/刷新恢复/提前结束/1 分钟番茄自动完成并
       自动休息、统计各页、记录页、计划页联动、浅色/深色和手机宽度。内置预览浏览器里 `<dialog>` 的 close 事件不触发（与本项目无关，
       Chrome 正常），确认框那一步是用代码直接调用验证的。**尚未在用户的真实 Chrome 里用过**（通知权限、后台标签页节流、睡眠恢复）。
+
+12. **课程清单**（2026-11-21 用户要求；`course_board.py`，网页首页 `#/`，接口 `GET /api/board`、`POST /api/board/mark`）：
+    - 起因：每日计划由 AI 排时长和先后，但 AI 不清楚用户的水平和急迫程度。改成只**列出**每门课有什么（日期、讲次课件、习题、其他资料），
+      先做什么由用户决定。分四步做（方案在本机 `课程清单方案.md`）：① 清单页面和标记（已完成）；② 知识点（每讲 2–4 个大块，默认收起，
+      用户要求不要分太细）；③ 改 23:30 定时任务，停掉生成计划；④ 可选：番茄钟关联清单项。③ 之前每晚计划照常生成（已不出 Java 题）。
+    - 数据全部来自本地：对照表（课程和顺序，「已完成」的课不列；同一文件夹的两行 Moodle 合成一门课）、`规划设定.md`（中文课名，可缺）、
+      `材料索引.json`（`current` 的文件）、`检查记录.json`（`study_check.grouped()` 去重后的日期；`artemis:<id>` 来源里 assignment/quiz/project
+      且网址是该课练习的条目当作 Artemis 练习）、`Artemis练习.json`。打开首页**不登录、不联网**。读不了的来源变成页面顶部的提示，不报错。
+    - 分组：`Slides`、`Exercises` 里的文档（pdf/pptx/ipynb/zip/docx）按文件名里的讲次/习题编号合成一行（`lecture_number()`，规则见代码，
+      测试里有各课真实文件名的例子）；没有编号的各占一行；其他文件（yaml/sql/svg…）、`Exams`、`Other` 进「其他资料」；Moodle 文字快照
+      `label [..].md`、`page [..].md` 不显示。7 天内首次出现的文件标「新」。
+    - 标记：只有「没做 / 做完」两档。编号 `m:<课程>:slides:<n>`、`x:<课程>:sheet:<n>`、没编号的 `m:`/`x:` + `<课程>:f:<同步身份的哈希>`、
+      Artemis `a:<课程>:<练习>`。编号不含文件版本，老师传新版本后标记保留，页面提示「做完后又有新文件」。`set_mark` 只接受当前清单里真实存在的编号，
+      不需要 confirm；`清单进度.json` 损坏或版本不认识时拒绝写入。Artemis 的勾和「Artemis 练习」页共用 `Artemis练习.json`。
+    - 文件不能从网页直接打开（`/api/open-folder` 只开文件夹），每行有「打开文件夹」；经 Tailscale 远程访问时不显示这个按钮。
+    - 日期：有 `due_at` 的按时刻；没有 `due_at` 但 `raw_due` 以 `YYYY-MM-DD` 开头的显示为「时间待定」并按那天排序（`YYYY-MM-DD 那周` 显示为「12/14 那周」，那周结束前一直列出）；完全没有日期、未完成的 exam/registration/withdrawal/project 显示为「日期未定」排在最后；同一门课同类同一天已有精确时刻的，只有日期的那条不再重复显示。**清单只显示检查记录里的日期**：2026-11-21 发现离散结构 1/12、1/26 短测和数学分析 12/10、1/14、1/28 加分测验只写在课程主页和考核汇总里、从没 ingest，已补录（来源 `moodle:shorttests-121036`、`moodle:bonustests-121121`、`artemis:shorttests-626`）；同日又补录生成式 AI 现场作业 2/3、期中/期末展示（`moodle:assessments-121084`）和编程基础监督练习 2（`artemis:assessments-585`）。每晚/日间说明里已要求远期测验日期、按周公布的考核和「一共几次」的每一次都要 ingest。
+    - 界面：最上面「近 14 天」所有课的截止/测验/报名；每门课一个可折叠块（展开状态和筛选「没做完/本周新增/全部」存在 localStorage），
+      块标题有「课件 x/y · 习题 x/y」「新 n」和下一项日期。2026-11-21 用虚构数据（`tests/preview_offline.py`，含 `board_demo`）检查了浅/深色、
+      手机宽度和打勾，用真实数据只读看过一遍（8 门课）。
+
+13. **漏录检查**（2026-11-21 用户要求；`date_audit.py`，命令 `study_check.py audit`、`study_check.py dismiss <编号...> --reason`，
+    网页 `POST /api/board/dismiss`）：起因是离散结构 1/12、1/26 短测和生成式 AI 的展示只写在课程主页上，从没录进检查记录，课程清单就看不到。
+    - 读 `<学习根目录>\Planner\检查\` 下最新一次**完成**的检查（有 `receipt.json`，目录名以日期开头）里 `receipt.pages` 列出的快照：
+      `moodle-<id>-page.json`（课程主页）、`moodle-<id>-discussion-<d>.json`（公告区讨论）、`artemis-<id>-channel-*-posts-*.json`
+      （只看 `author_role` 为 INSTRUCTOR/TUTOR/EDITOR 的主帖和回复）。只读这次检查目录里的文件。
+    - 一行里有日期（`12.01.2027`、`January 14th`、`23rd of November`、`5. Dezember`、`2027-01-12`，没写年份的取离今天最近的年份），
+      并且这一行、帖子标题或列表的引导句（如 "The dates for these tests are as follows:"）里有考核类词语（short test、bonus test、
+      exam、Klausur、presentation、quiz、test、assignment 2、registration、deadline…）就算一条线索。"week of 07.12.2026" 记为那一周。
+      只看今天到 100 天以内。同一门课同一天（或同一周）在检查记录里已有任何事项（精确时刻、只有日期、那周）就算已录入。
+    - 每条候选是（课程，日期/周），编号是它们的哈希，多句原文合在一起（最多 3 句）。忽略记在 `漏录忽略.json`
+      （`{version: 1, dismissed: {编号: {at, reason, course_key, date, week_of, text}}}`），必须写原因，只能忽略当前候选里有的编号；
+      文件损坏或版本不认识时检查报错、不覆盖。
+    - `collect` 结束后把候选写进 `receipt.json` 的 `possibly_missing`；每晚/日间任务必须逐条处理（录入或写明原因忽略），规则在
+      `docs/nightly-plan/每晚任务说明.md` 和本机说明里。课程清单首页在「近 14 天」下面显示「可能漏录的日期」卡片，用户可以点「不是考核」。
+    - 2026-11-21 用真实快照验证：检查记录清空时能找回所有之前漏掉的考核（离散结构短测 2/3、数学分析加分测验 3–5、生成式 AI 作业和展示、
+      计算机结构短测 1）；正常记录下剩 5 条（考试周期范围、答疑课、报名开始日、已写明的第二周），核对原文后都已写明原因忽略。
+    - 看不到的：只写在课件 PDF、邮件、TUMonline 或课上口头说的日期。会有误报（讲座日期、考试周期范围），所以有「忽略」这一步。
 
 ## 安全规则（必须遵守）
 

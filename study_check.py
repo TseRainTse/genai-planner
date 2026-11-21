@@ -459,6 +459,13 @@ def collect(root, map_path=None, *, sync=False, owner=None):
                for r in receipts), 'run_dir': str(run), 'sources': result['sources'], 'sync': receipts,
                'pages': pages, 'alert_count': len(result['alerts']), 'item_count': len(result['items'])}
     planner._write_json(run / 'receipt.json', receipt)
+    # 漏录检查: dates the new snapshots mention that the record lacks; the task checks each one.
+    try:
+        import date_audit
+        receipt['possibly_missing'] = date_audit.audit(root, run=run)['candidates']
+    except Exception:
+        receipt['possibly_missing_error'] = '漏录检查未完成；请运行 study_check.py audit 重试。'
+    planner._write_json(run / 'receipt.json', receipt)
     return receipt
 
 
@@ -474,6 +481,10 @@ def main(argv=None):
     commands.add_parser('view')
     p = commands.add_parser('ack', help='仅在已向用户报告后确认提醒编号')
     p.add_argument('ids', nargs='+')
+    commands.add_parser('audit', help='漏录检查：最新快照里提到、检查记录里没有的考核日期（只读）')
+    p = commands.add_parser('dismiss', help='核对原文后，把漏录检查里不是考核的日期标为忽略')
+    p.add_argument('ids', nargs='+')
+    p.add_argument('--reason', required=True)
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding='utf-8')
     try:
@@ -483,6 +494,14 @@ def main(argv=None):
             result = update(args.root, json.loads(args.input.read_text(encoding='utf-8')))
         elif args.command == 'ack':
             result = acknowledge(args.root, args.ids)
+        elif args.command in ('audit', 'dismiss'):
+            import date_audit
+            try:
+                result = (date_audit.audit(args.root) if args.command == 'audit'
+                          else date_audit.dismiss(args.root, args.ids, args.reason))
+            except date_audit.AuditError as exc:
+                print(json.dumps({'error': str(exc)}, ensure_ascii=False))
+                return 1
         else:
             result = view(args.root)
     except Exception:

@@ -507,7 +507,7 @@ function planWeek(entries, shown, today) {
     const cls = "week-day" + (iso === shown ? " selected" : "") + (iso === today ? " today" : "");
     const children = [h("span", null, WEEKDAYS[date.getDay()]), h("b", null, String(date.getDate())),
       h("small", null, entry ? [`${entry.planned_done ?? entry.done}/${entry.planned_tasks ?? entry.tasks}`, h("span", { class: "week-count-label" }, " 项安排")] : iso === today ? "尚无计划" : "—")];
-    return entry || iso === today ? h("a", { class: cls, href: iso === today ? "#/" : "#/plan/" + iso,
+    return entry || iso === today ? h("a", { class: cls, href: iso === today ? "#/history" : "#/plan/" + iso,
       "aria-current": iso === shown ? "date" : null, "aria-label": planDayLabel(iso, today) }, children) : h("span", { class: cls + " unavailable" }, children);
   }));
 }
@@ -584,7 +584,7 @@ function planPage(data, automatic) {
   const next = index >= 0 && index < daily.length - 1 ? daily[index + 1] : null;
   const nav = h("div", { class: "day-nav" },
     prev ? button("‹ " + shortDate(prev), () => { location.hash = "#/plan/" + prev; }, "btn tiny") : null,
-    !automatic ? button("回到今天", () => { location.hash = "#/"; }, "btn tiny") : null,
+    !automatic ? button("回到今天", () => { location.hash = "#/history"; }, "btn tiny") : null,
     button("刷新计划", () => refreshPage(), "btn tiny"),
     next ? button(shortDate(next) + " ›", () => { location.hash = "#/plan/" + next; }, "btn tiny") : null);
   const parts = [];
@@ -726,7 +726,7 @@ function planCalendar(entries, shown, today) {
       const entry = byDate.get(iso);
       const cls = "cal-day" + (iso === today ? " today" : "") + (entry && iso === shown ? " sel" : "");
       if (!entry) { cells.push(h("span", { class: cls }, h("span", { class: "num" }, String(d)))); continue; }
-      cells.push(h("a", { class: cls + " has", href: iso === today ? "#/" : "#/plan/" + iso,
+      cells.push(h("a", { class: cls + " has", href: iso === today ? "#/history" : "#/plan/" + iso,
         title: `${planDayLabel(iso, today)} · ${entry.tasks} 项，完成 ${entry.done} 项` + (entry.half ? `，一半 ${entry.half} 项` : ""),
         "aria-current": iso === shown ? "date" : null },
         h("span", { class: "num" }, String(d)), bar(entry)));
@@ -1169,55 +1169,52 @@ function courseSelect(choices, value, blank = "选择课程…") {
   return select;
 }
 
-// What the next or running focus is about: a task of today's plan, or a course plus free text.
+// What the next or running focus is about: a course (clicking it again clears it) plus optional free text.
+// A task sent here from a plan page ("专注这项") keeps its plan link while its course stays selected.
 async function taskPicker() {
-  const [choices, planData] = await Promise.all([focusCourses(), api("/plan").catch(() => null)]);
-  const plan = planData && planData.plan;
-  const states = (planData && planData.states) || {};
-  const planTasks = plan ? plan.tasks.filter(t => !["done", "dropped"].includes(states[t.id])) : [];
-  const select = h("select", { class: "field", "aria-label": "专注于" }, h("option", { value: "" }, "不指定"),
-    planTasks.length ? h("optgroup", { label: planData.date === planData.today ? "今天的计划" : `${shortDate(planData.date)} 的计划` },
-      planTasks.map(t => h("option", { value: "plan:" + t.id }, `${t.course ? t.course + " · " : ""}${t.title}`))) : null,
-    h("optgroup", { label: "课程与其他" }, choices.active.map(([key, name]) => h("option", { value: "course:" + key }, name))));
+  const choices = await focusCourses();
+  let chosen = "";
+  let linked = null;
+  const chips = h("div", { class: "course-chips", role: "group", "aria-label": "课程" });
   const title = h("input", { class: "field", maxlength: "120", placeholder: "具体在做什么（可选）", "aria-label": "具体内容" });
   const current = () => {
-    const [kind, id] = select.value.split(":");
-    if (kind === "plan") {
-      const t = planTasks.find(x => x.id === id);
-      const key = t.course_key || "other";
-      return { course_key: key, course: courseName(choices.names, key, t.course), title: title.value.trim() || t.title,
-               plan_date: planData.date, plan_task: t.id };
-    }
     const task = { title: title.value.trim() || null };
-    if (kind === "course") Object.assign(task, { course_key: id, course: courseName(choices.names, id) });
+    if (!chosen) return task;
+    const plan = linked && linked.course_key === chosen ? linked : null;
+    Object.assign(task, { course_key: chosen, course: courseName(choices.names, chosen, plan && plan.course) });
+    if (plan) Object.assign(task, { title: task.title || plan.title || null, plan_date: plan.plan_date, plan_task: plan.plan_task });
     return task;
   };
   const save = () => {
     timer.draft = current();
     if (timer.state && timer.state.active && !isBreak(timer.state.active.mode)) {
       timerAction({ action: "task", task: timer.draft }).catch(e => toast(e.message, true));
+    } else if (timer.render) timer.render();
+  };
+  const mark = () => {
+    for (const chip of chips.children) {
+      const on = chip.dataset.key === chosen;
+      chip.classList.toggle("on", on);
+      chip.setAttribute("aria-pressed", String(on));
     }
   };
-  select.addEventListener("change", () => {
-    const t = planTasks.find(x => "plan:" + x.id === select.value);
-    if (t) title.value = t.title;
-    save();
-  });
+  const chip = (key, name) => h("button", { type: "button", class: "course-chip " + courseClass(key), "data-key": key,
+    onclick: () => { chosen = chosen === key ? "" : key; mark(); save(); } }, h("i"), name);
+  chips.append(...choices.active.map(([key, name]) => chip(key, name)));
   title.addEventListener("change", save);
   const set = task => {
     task = task || {};
-    if (task.plan_task && task.plan_date === (planData && planData.date) && planTasks.some(t => t.id === task.plan_task)) {
-      select.value = "plan:" + task.plan_task;
-    } else if (task.course_key) {
-      if (![...select.options].some(o => o.value === "course:" + task.course_key)) {
-        select.append(h("option", { value: "course:" + task.course_key }, courseName(choices.names, task.course_key, task.course)));
-      }
-      select.value = "course:" + task.course_key;
-    } else select.value = "";
+    chosen = task.course_key || "";
+    linked = task.plan_task ? task : null;
+    if (chosen && ![...chips.children].some(c => c.dataset.key === chosen)) {
+      chips.append(chip(chosen, courseName(choices.names, chosen, task.course)));
+    }
+    mark();
     title.value = task.title || "";
   };
-  const element = h("div", { class: "picker" }, select, title);
-  return { element, set, current, editing: () => element.contains(document.activeElement) };
+  mark();
+  const element = h("div", { class: "picker" }, chips, title);
+  return { element, set, current, editing: () => document.activeElement === title };
 }
 
 function currentTask() {
@@ -1272,7 +1269,7 @@ function focusPage(picker) {
   const records = h("div");
   const aside = h("aside", { class: "focus-aside" },
     h("div", { class: "pcard" }, h("h3", null, "专注于"), picker.element,
-      h("p", { class: "muted small" }, "选今天计划里的任务，时间会记到那项任务上；也可以只选课程。")),
+      h("p", { class: "muted small picker-note" }, "专注时间记到选中的课程上；再点一次取消。")),
     h("div", { class: "pcard" }, h("h3", null, "今天"), goalBox),
     h("div", { class: "pcard" }, h("h3", null, "今天的记录"), records,
       h("p", { class: "small" }, h("a", { href: "#/stats" }, "查看专注统计 →"))));
@@ -1321,7 +1318,7 @@ function focusPage(picker) {
     const task = isBreak(mode) ? null : currentTask();
     taskLine.replaceChildren(task && (task.title || task.course)
       ? h("span", { class: "task-chip " + courseClass(task.course_key) }, h("i"), [task.course, task.title].filter(Boolean).join(" · "))
-      : isBreak(mode) ? h("span", { class: "muted" }, "离开屏幕，喝点水，活动一下。") : h("span", { class: "muted" }, "还没选择任务"));
+      : isBreak(mode) ? h("span", { class: "muted" }, "离开屏幕，喝点水，活动一下。") : h("span", { class: "muted" }, "还没选择课程"));
     if (!picker.editing()) picker.set(currentTask());
 
     const startButton = button(`开始${MODE_NAMES[mode]}`, async () => {
@@ -2420,6 +2417,214 @@ async function openFolder(path) {
   catch (e) { toast(e.message, true); }
 }
 
+// ---------------------------------------------------------------- page: course board (home)
+// Per course: dates, lectures and exercises. The board only lists what exists; the user ticks
+// what they have done and decides what to do first. Local files only: opening it never logs in.
+
+const BOARD_FILTER_KEY = "board-filter";
+const BOARD_OPEN_KEY = "board-open:";
+const BOARD_KINDS = { assignment: "作业", quiz: "小测", project: "项目", exam: "考试/测验", registration: "报名",
+  withdrawal: "退选", schedule: "安排", notice: "通知" };
+const BOARD_OTHER_GROUPS = { Exams: "往年考试", Other: "其他", Slides: "课件附带文件", Exercises: "习题附带文件" };
+function boardStored(key, fallback) {
+  try { const value = localStorage.getItem(key); return value === null ? fallback : value; } catch (e) { return fallback; }
+}
+function boardStore(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* this page only */ } }
+
+function viewBoard() {
+  const holder = h("div");
+  show(holder);
+  load(holder, async () => boardPage(await api("/board")));
+}
+
+function boardWhen(value) {
+  const date = new Date(value);
+  if (isNaN(date)) return String(value || "");
+  return `${date.getMonth() + 1}/${date.getDate()}（${WEEKDAYS[date.getDay()]}）${timeLabel(date)}`;
+}
+
+function boardPage(data) {
+  let filter = boardStored(BOARD_FILTER_KEY, "open");
+  if (!["open", "new", "all"].includes(filter)) filter = "open";
+  const list = h("div", { class: "board-courses" });
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "显示哪些" },
+    [["open", "没做完"], ["new", "本周新增"], ["all", "全部"]].map(([value, label]) =>
+      h("button", { type: "button", class: value === filter ? "on" : "", "aria-pressed": String(value === filter),
+        onclick: e => {
+          filter = value;
+          boardStore(BOARD_FILTER_KEY, value);
+          seg.querySelectorAll("button").forEach(b => {
+            b.classList.toggle("on", b === e.currentTarget);
+            b.setAttribute("aria-pressed", String(b === e.currentTarget));
+          });
+          draw();
+        } }, label)));
+  function draw() { list.replaceChildren(...data.courses.map(course => boardCourse(course, filter, draw))); }
+  const setAll = open => { data.courses.forEach(c => boardStore(BOARD_OPEN_KEY + c.course_key, open ? "1" : "0")); draw(); };
+  draw();
+  return [
+    h("h1", null, "课程清单"),
+    h("p", { class: "muted" }, "每门课的日期、课件和习题都列在这里，先做什么由你决定。做完的点一下标上，标记只存在这台电脑上。"),
+    data.warnings.map(text => notice(text, "info")),
+    boardUpcoming(data),
+    boardMissing(data),
+    h("div", { class: "toolbar" }, seg, h("span", { class: "grow" }),
+      button("全部展开", () => setAll(true), "btn tiny"), button("全部收起", () => setAll(false), "btn tiny")),
+    data.courses.length ? list : empty("课程对照表里还没有进行中的课程。"),
+  ];
+}
+
+// 漏录检查: dates the course pages or staff posts name that the check record lacks.
+function boardMissing(data) {
+  const candidates = data.possibly_missing || [];
+  if (!candidates.length) return null;
+  const card = h("section", { class: "card board-missing" });
+  const count = h("span", { class: "muted small" });
+  const list = h("div");
+  const draw = () => {
+    count.textContent = ` · ${candidates.length} 条`;
+    list.replaceChildren(...candidates.map(c => {
+      const day = localDay(c.date);
+      const when = c.week_of ? `${day.getMonth() + 1}/${day.getDate()} 那周` : `${day.getMonth() + 1}/${day.getDate()}（${WEEKDAYS[day.getDay()]}）`;
+      const ignore = button("不是考核", async () => {
+        const ok = await confirmDialog("标为不是考核？", [h("p", null, `${c.course}：${when}`),
+          h("p", { class: "muted small" }, c.sources[0].text),
+          h("p", { class: "muted small" }, "以后不再提示这个日期。如果它其实是考核，请告诉 Claude 录入。")], "标为不是考核");
+        if (!ok) return;
+        ignore.disabled = true;
+        try {
+          await api("/board/dismiss", { id: c.id });
+          candidates.splice(candidates.indexOf(c), 1);
+          if (candidates.length) draw(); else card.remove();
+        } catch (e) { ignore.disabled = false; toast(e.message, true); }
+      }, "btn tiny");
+      return h("div", { class: "board-date board-miss " + courseClass(c.course_key) },
+        h("span", { class: "when" }, when),
+        h("span", { class: "course" }, c.course),
+        h("span", { class: "what" }, c.sources.map((s, i) => h("div", { class: i ? "muted small" : null }, s.text, " ",
+          s.url ? external(s.url, "原文") : null))),
+        h("span", { class: "left" }, ignore));
+    }));
+  };
+  draw();
+  append(card, [h("h2", null, "可能漏录的日期", count),
+    h("p", { class: "muted small" }, "课程主页或老师、助教的公告里提到了这些日期，但检查记录里还没有，所以上面和各门课里都看不到。",
+      "下一次自动检查会核对原文，是考核就录入；你确定不是考核的，可以点「不是考核」。"), list]);
+  return card;
+}
+
+function boardUpcoming(data) {
+  const rows = data.upcoming.map(item => boardDate(item, true));
+  return h("section", { class: "card board-upcoming" },
+    h("h2", null, `近 ${data.upcoming_days} 天`),
+    rows.length ? rows : h("p", { class: "muted" }, `未来 ${data.upcoming_days} 天没有截止、测验或报名。`));
+}
+
+// Exact time, only the day ("时间待定"), only the week ("那周"), or no date at all ("日期未定").
+function boardItemWhen(item) {
+  if (item.undated) return "日期未定";
+  if (item.date_only) {
+    const day = localDay(item.date_only);
+    if (item.week_of) return `${day.getMonth() + 1}/${day.getDate()} 那周`;
+    return `${day.getMonth() + 1}/${day.getDate()}（${WEEKDAYS[day.getDay()]}）时间待定`;
+  }
+  return boardWhen(item.due_at);
+}
+function boardItemLeft(item) {
+  if (item.undated) return "";
+  if (item.date_only) {
+    const days = daysBetween(berlinDate(), item.date_only);
+    if (item.week_of) return days <= 0 ? "就是本周" : `还剩 ${days} 天`;
+    return days <= 0 ? "今天" : days === 1 ? "明天" : `还剩 ${days} 天`;
+  }
+  return remaining(new Date(item.due_at));
+}
+
+function boardDate(item, withCourse) {
+  const finished = item.completed === true || item.done === true;
+  const soon = !finished && !item.undated && (item.date_only
+    ? daysBetween(berlinDate(), item.date_only) <= 1 : new Date(item.due_at) - new Date() < 48 * 3600000);
+  const vague = (item.date_only || item.undated) && item.raw_due;
+  return h("div", { class: "board-date " + courseClass(item.course_key) + (withCourse ? "" : " bare") + (finished ? " done" : "") + (soon ? " soon" : "") },
+    h("span", { class: "when" }, boardItemWhen(item)),
+    withCourse ? h("span", { class: "course" }, item.course || item.course_key) : null,
+    h("span", { class: "what" }, external(item.url, item.title) || item.title,
+      BOARD_KINDS[item.kind] ? chip(BOARD_KINDS[item.kind]) : null,
+      (item.conflict || []).length > 1 ? chip("来源日期不一致", "warn") : null,
+      vague ? h("span", { class: "muted small" }, " " + item.raw_due.replace(/^\s*\d{4}-\d{2}-\d{2}\s*(?:那周)?\s*/, "")) : null),
+    h("span", { class: "left" }, finished ? "✓ 已完成" : boardItemLeft(item)),
+    item.details ? h("details", { class: "board-note" }, h("summary", null, "说明"), h("p", null, item.details)) : null);
+}
+
+function boardCourse(course, filter, redraw) {
+  const key = BOARD_OPEN_KEY + course.course_key;
+  const shown = row => filter === "all" || (filter === "open" ? !row.done : row.new);
+  const next = course.dates.find(d => d.completed !== true && d.done !== true && !d.undated);
+  const { slides, exercises } = course.stats;
+  const changed = () => {
+    course.stats.slides.done = course.slides.filter(r => r.done).length;
+    course.stats.exercises.done = course.exercises.filter(r => r.done).length;
+    course.stats.new = [...course.slides, ...course.exercises].filter(r => r.new).length;
+    redraw();
+  };
+  const section = (title, rows, all, none) => h("section", { class: "board-section" }, h("h3", null, title),
+    !all.length ? h("div", { class: "empty" }, none)
+      : rows.length ? rows.map(row => boardRow(row, filter, changed))
+        : h("div", { class: "empty" }, filter === "new" ? "最近一周没有新的。" : "都做完了。"));
+  const groups = {};
+  for (const file of course.other) (groups[file.group] = groups[file.group] || []).push(file);
+  const details = h("details", { class: "board-course " + courseClass(course.course_key), open: boardStored(key, "0") === "1" || null },
+    h("summary", null,
+      h("span", { class: "board-name" }, course.name),
+      h("span", { class: "board-stats muted small" }, `课件 ${slides.done}/${slides.total} · 习题 ${exercises.done}/${exercises.total}`),
+      course.stats.new ? chip(`新 ${course.stats.new}`, "accent") : null,
+      next ? h("span", { class: "board-next" }, `下一项：${boardItemWhen(next)} ${next.title}（${boardItemLeft(next)}）`) : null),
+    h("div", { class: "board-body" },
+      course.dates.length ? h("section", { class: "board-section" }, h("h3", null, "日期"), course.dates.map(d => boardDate(d, false))) : null,
+      section("课件", course.slides.filter(shown), course.slides, "还没有同步到课件。"),
+      section("习题", course.exercises.filter(shown), course.exercises, "还没有同步到习题。"),
+      course.other.length ? h("details", { class: "board-other" }, h("summary", null, `其他资料（${course.other.length} 个文件）`),
+        Object.entries(groups).map(([group, files]) => [
+          h("h3", null, BOARD_OTHER_GROUPS[group] || group),
+          h("ul", null, files.map(f => h("li", null, f.name, f.pages ? ` · ${f.pages} 页` : "")))]),
+        !VIA_TAILNET && course.other[0] ? button("打开所在文件夹", () => openFolder(course.other[0].folder), "btn tiny") : null) : null));
+  details.addEventListener("toggle", () => boardStore(key, details.open ? "1" : "0"));
+  return details;
+}
+
+function boardRow(row, filter, changed) {
+  const toggle = h("button", { type: "button", class: "mark" + (row.done ? " on" : ""), "aria-pressed": String(row.done),
+    title: row.done ? "已做完；点一下改回没做" : "做完了就点一下" }, row.done ? "✓ 做完" : "没做");
+  toggle.addEventListener("click", async () => {
+    toggle.disabled = true;
+    try {
+      const result = await api("/board/mark", { item: row.id, done: !row.done });
+      row.done = result.done;
+      row.done_at = result.at;
+      if (row.done) { row.new = false; row.changed_since_done = false; }
+      if (row.done && filter === "open") toast(`已标为做完：${row.label}。在「全部」里可以改回。`);
+      changed();
+    } catch (e) { toggle.disabled = false; toast(e.message, true); }
+  });
+  const files = row.files || [];
+  const head = row.kind === "artemis"
+    ? [h("b", null, external(row.url, row.label) || row.label), chip("Artemis"),
+       row.due_at ? h("span", { class: "muted small" }, "截止 " + boardWhen(row.due_at)) : null]
+    : [h("b", null, row.label), row.number !== null && files[0] ? h("span", { class: "muted small" }, files.length > 1 ? `${files.length} 个文件` : "") : null];
+  const folder = files.find(f => !f.missing);
+  return h("div", { class: "board-row" + (row.done ? " done" : "") }, toggle,
+    h("div", { class: "board-main" },
+      h("div", { class: "board-title" }, head,
+        row.new ? chip("新", "accent") : null,
+        row.changed_since_done ? chip("做完后又有新文件", "warn") : null),
+      row.kind === "artemis" && row.details ? h("div", { class: "board-files" }, row.details) : null,
+      files.length ? h("div", { class: "board-files" }, files.map(f => h("div", null,
+        h("span", null, f.name), f.pages ? h("span", null, `${f.pages} 页`) : null,
+        f.new && !row.done && files.length > 1 ? h("span", null, "新") : null,
+        f.missing ? h("span", null, "（本地找不到这个文件）") : null))) : null),
+    folder && !VIA_TAILNET ? button("打开文件夹", () => openFolder(folder.folder), "btn tiny") : null);
+}
+
 // ---------------------------------------------------------------- router
 
 function route() {
@@ -2427,7 +2632,7 @@ function route() {
   const [page, arg, sub] = parts;
   document.querySelectorAll(".sidebar a").forEach(a => {
     const nav = a.dataset.nav;
-    a.classList.toggle("active", nav === (page === "course" ? "courses" : page || "plan"));
+    a.classList.toggle("active", nav === (page === "course" ? "courses" : page === "history" ? "plan" : page || "board"));
   });
   $("#reader").hidden = true;
   timer.render = timer.tickView = null;
@@ -2442,12 +2647,13 @@ function route() {
   else if (page === "focus") viewFocus();
   else if (page === "stats") viewStats(arg === "history" ? "history" : "overview");
   else if (page === "plan" && /^\d{4}-\d{2}-\d{2}$/.test(arg || "")) viewPlan(arg);
+  else if (page === "history" || page === "plan") viewPlan();
   else if (page === "courses") viewCourses();
   else if (page === "course" && /^\d+$/.test(arg || "")) viewCourse(Number(arg), sub);
   else if (page === "grades") viewGrades();
   else if (page === "artemis") viewExercises(/^\d+$/.test(arg || "") ? Number(arg) : null);
   else if (page === "sync") viewSync();
-  else viewPlan();
+  else viewBoard();
   $("#main").focus();
 }
 
