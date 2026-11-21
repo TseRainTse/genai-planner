@@ -2445,10 +2445,10 @@ function boardWhen(value) {
 
 function boardPage(data) {
   let filter = boardStored(BOARD_FILTER_KEY, "open");
-  if (!["open", "new", "all"].includes(filter)) filter = "open";
+  if (!["open", "review", "new", "all"].includes(filter)) filter = "open";
   const list = h("div", { class: "board-courses" });
   const seg = h("div", { class: "seg", role: "group", "aria-label": "显示哪些" },
-    [["open", "没做完"], ["new", "本周新增"], ["all", "全部"]].map(([value, label]) =>
+    [["open", "没做完"], ["review", "不会或模糊"], ["new", "本周新增"], ["all", "全部"]].map(([value, label]) =>
       h("button", { type: "button", class: value === filter ? "on" : "", "aria-pressed": String(value === filter),
         onclick: e => {
           filter = value;
@@ -2558,25 +2558,31 @@ function boardDate(item, withCourse) {
 
 function boardCourse(course, filter, redraw) {
   const key = BOARD_OPEN_KEY + course.course_key;
-  const shown = row => filter === "all" || (filter === "open" ? !row.done : row.new);
+  const shown = row => filter === "all" ? true : filter === "open" ? !row.done
+    : filter === "review" ? (row.points || []).some(p => p.state === "fuzzy" || p.state === "unknown") : row.new;
   const next = course.dates.find(d => d.completed !== true && d.done !== true && !d.undated);
   const { slides, exercises } = course.stats;
   const changed = () => {
     course.stats.slides.done = course.slides.filter(r => r.done).length;
     course.stats.exercises.done = course.exercises.filter(r => r.done).length;
     course.stats.new = [...course.slides, ...course.exercises].filter(r => r.new).length;
+    const counts = { known: 0, fuzzy: 0, unknown: 0, unmarked: 0, total: 0 };
+    for (const r of course.slides) for (const p of r.points || []) { counts[p.state || "unmarked"]++; counts.total++; }
+    course.stats.points = counts;
     redraw();
   };
   const section = (title, rows, all, none) => h("section", { class: "board-section" }, h("h3", null, title),
     !all.length ? h("div", { class: "empty" }, none)
       : rows.length ? rows.map(row => boardRow(row, filter, changed))
-        : h("div", { class: "empty" }, filter === "new" ? "最近一周没有新的。" : "都做完了。"));
+        : h("div", { class: "empty" }, filter === "new" ? "最近一周没有新的。"
+          : filter === "review" ? "这里没有标成「模糊」或「不会」的知识点。" : "都做完了。"));
   const groups = {};
   for (const file of course.other) (groups[file.group] = groups[file.group] || []).push(file);
   const details = h("details", { class: "board-course " + courseClass(course.course_key), open: boardStored(key, "0") === "1" || null },
     h("summary", null,
       h("span", { class: "board-name" }, course.name),
-      h("span", { class: "board-stats muted small" }, `课件 ${slides.done}/${slides.total} · 习题 ${exercises.done}/${exercises.total}`),
+      h("span", { class: "board-stats muted small" }, `课件 ${slides.done}/${slides.total} · 习题 ${exercises.done}/${exercises.total}`,
+        course.stats.points && course.stats.points.total ? " · 知识点 " + boardPointSummary(course.stats.points) : ""),
       course.stats.new ? chip(`新 ${course.stats.new}`, "accent") : null,
       next ? h("span", { class: "board-next" }, `下一项：${boardItemWhen(next)} ${next.title}（${boardItemLeft(next)}）`) : null),
     h("div", { class: "board-body" },
@@ -2621,8 +2627,51 @@ function boardRow(row, filter, changed) {
       files.length ? h("div", { class: "board-files" }, files.map(f => h("div", null,
         h("span", null, f.name), f.pages ? h("span", null, `${f.pages} 页`) : null,
         f.new && !row.done && files.length > 1 ? h("span", null, "新") : null,
-        f.missing ? h("span", null, "（本地找不到这个文件）") : null))) : null),
+        f.missing ? h("span", null, "（本地找不到这个文件）") : null))) : null,
+      row.kind === "slides" ? boardPoints(row, changed) : null),
     folder && !VIA_TAILNET ? button("打开文件夹", () => openFolder(folder.folder), "btn tiny") : null);
+}
+
+// Knowledge points of one lecture: 2–4 big topics, collapsed by default; the user marks each one.
+const POINT_STATES = [["known", "会"], ["fuzzy", "模糊"], ["unknown", "不会"]];
+function boardPointSummary(counts) {
+  const parts = [["known", "会"], ["fuzzy", "模糊"], ["unknown", "不会"], ["unmarked", "未标"]]
+    .filter(([key]) => counts[key]).map(([key, label]) => `${label} ${counts[key]}`);
+  return parts.join(" · ");
+}
+function boardPoints(row, changed) {
+  if (row.points === null) return h("div", { class: "board-points-todo muted small" }, "知识点待整理");
+  if (!row.points.length) return null;
+  const key = "board-points-open:" + row.id;
+  const counts = { known: 0, fuzzy: 0, unknown: 0, unmarked: 0 };
+  for (const p of row.points) counts[p.state || "unmarked"]++;
+  const box = h("details", { class: "board-points", open: boardStored(key, "0") === "1" || null },
+    h("summary", null, `知识点 ${row.points.length} 个：`, boardPointSummary(counts),
+      row.points_stale ? chip("课件更新过，知识点待更新", "warn") : null),
+    row.points.map(point => {
+      const buttons = POINT_STATES.map(([state, label]) => {
+        const on = point.state === state;
+        const b = h("button", { type: "button", class: "pt-" + state + (on ? " on" : ""), "aria-pressed": String(on),
+          title: on ? "再点一下取消" : `标成「${label}」` }, label);
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try {
+            const result = await api("/board/point", { point: point.id, state: on ? null : state });
+            point.state = result.state;
+            point.state_at = result.at;
+            changed();
+          } catch (e) { b.disabled = false; toast(e.message, true); }
+        });
+        return b;
+      });
+      const pages = point.pages ? `p.${point.pages[0]}${point.pages[1] !== point.pages[0] ? "–" + point.pages[1] : ""}` : "";
+      return h("div", { class: "board-point" },
+        h("div", { class: "pt-text" }, h("span", null, point.title), pages ? h("span", { class: "muted small" }, " " + pages) : null,
+          point.detail ? h("div", { class: "muted small" }, point.detail) : null),
+        h("div", { class: "pt-marks", role: "group", "aria-label": `${point.title}：会不会` }, buttons));
+    }));
+  box.addEventListener("toggle", () => boardStore(key, box.open ? "1" : "0"));
+  return box;
 }
 
 // ---------------------------------------------------------------- router

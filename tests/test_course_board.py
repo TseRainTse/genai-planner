@@ -136,7 +136,8 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([(r["label"], len(r["files"])) for r in sheets], [("第 1 次", 2), ("第 2 次", 1)])
         # Not a document, an old exam, or a Moodle text snapshot: "其他资料", snapshots hidden.
         self.assertEqual(sorted(f["name"] for f in algo["other"]), ["Endterm 2029.pdf", "dataset.sql"])
-        self.assertEqual(algo["stats"], {"slides": {"done": 0, "total": 3}, "exercises": {"done": 1, "total": 4}, "new": 2})
+        self.assertEqual(algo["stats"], {"slides": {"done": 0, "total": 3}, "exercises": {"done": 1, "total": 4}, "new": 2,
+                                         "points": {"known": 0, "fuzzy": 0, "unknown": 0, "unmarked": 0, "total": 0}})
 
     def test_new_flags_follow_first_seen(self):
         algo = self.course(self.build(), "IMG0001")
@@ -250,6 +251,92 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(checks["901:77"]["title"], "H02E01 - Fictional Queue")
         self.assertFalse((self.planner / board.MARKS_FILE).exists())
         self.assertFalse(board.set_mark(self.planner, self.map_path, "a:901:70", False, now=NOW)["done"])
+
+    # ------------------------------------------------------------ knowledge points
+
+    def material_of(self, name):
+        return next(i["id"] for i in self.items.values() if i["path"].endswith(name))
+
+    def test_points_are_coarse_checked_and_shown_on_the_lecture(self):
+        item, material = "m:IMG0001:slides:2", self.material_of("Slide Set 2 – Sorting.pdf")
+        bad = [
+            ([{"title": f"Topic {n}"} for n in range(5)], "最多 4 个"),
+            ([{"title": "这是一个非常非常非常非常长的知识点名称超过二十个字"}], "1–20"),
+            ([{"title": "Sorting", "pages": [3, 50]}], "页数以内"),
+            ([{"title": "Sorting"}, {"title": " sorting "}], "重复"),
+            ([{"title": "Sorting", "level": "hard"}], "只能有"),
+        ]
+        for data, message in bad:
+            with self.subTest(data=data), self.assertRaisesRegex(board.BoardError, message):
+                board.set_points(self.planner, self.map_path, item, material, data, now=NOW)
+        with self.assertRaises(board.BoardError):  # a file of another lecture
+            board.set_points(self.planner, self.map_path, item, self.material_of("Lecture 1 - Supplement.pdf"), [], now=NOW)
+        with self.assertRaises(board.BoardError):  # sheets have no knowledge points
+            board.set_points(self.planner, self.map_path, "x:IMG0001:sheet:1",
+                             self.material_of("Tutorial 01 - Exercise Sheet.pdf"), [], now=NOW)
+        self.assertFalse((self.planner / board.POINTS_FILE).exists())
+
+        board.set_points(self.planner, self.map_path, item, material,
+                         [{"title": "比较排序", "pages": [3, 20], "detail": "插入、归并、快速排序"},
+                          {"title": "复杂度下界", "pages": [21, 41]}], now=NOW)
+        algo = self.course(self.build(), "IMG0001")
+        row = algo["slides"][1]
+        self.assertEqual([(p["title"], p["pages"], p["state"]) for p in row["points"]],
+                         [("比较排序", [3, 20], None), ("复杂度下界", [21, 41], None)])
+        self.assertFalse(row["points_stale"])
+        self.assertIsNone(algo["slides"][0]["points"])  # not written yet: "知识点待整理"
+        self.assertEqual(algo["stats"]["points"], {"known": 0, "fuzzy": 0, "unknown": 0, "unmarked": 2, "total": 2})
+        todo = board.points_todo(self.planner, self.map_path, now=NOW)
+        self.assertEqual([t["item"] for t in todo if t["course_key"] == "IMG0001"], ["m:IMG0001:slides:1", algo["slides"][2]["id"]])
+
+    def test_point_marks_survive_a_rewrite_and_a_new_file_marks_points_stale(self):
+        item, material = "m:IMG0001:slides:2", self.material_of("Slide Set 2 – Sorting.pdf")
+        stored = board.set_points(self.planner, self.map_path, item, material,
+                                  [{"title": "比较排序"}, {"title": "复杂度下界"}], now=NOW)
+        first = stored["points"][0]["id"]
+        self.assertEqual(board.set_point_mark(self.planner, first, "fuzzy", now=NOW)["state"], "fuzzy")
+        with self.assertRaises(board.BoardError):
+            board.set_point_mark(self.planner, first, "sometimes", now=NOW)
+        with self.assertRaises(board.BoardError):
+            board.set_point_mark(self.planner, "0123456789", "known", now=NOW)
+        # Rewritten with one more point: the same name keeps its id and the user's mark.
+        board.set_points(self.planner, self.map_path, item, material,
+                         [{"title": "比较排序", "pages": [1, 20]}, {"title": "复杂度下界"}, {"title": "计数排序"}], now=NOW)
+        row = self.course(self.build(), "IMG0001")["slides"][1]
+        self.assertEqual([p["state"] for p in row["points"]], ["fuzzy", None, None])
+        self.add("IMG0001", self.algo / "Slides" / "Slide Set 2 – Sorting (corrected).pdf", 42, 1)
+        self.write_materials()
+        later = NOW + timedelta(days=2)
+        self.assertTrue(self.course(self.build(now=later), "IMG0001")["slides"][1]["points_stale"])
+        self.assertIn(item, [t["item"] for t in board.points_todo(self.planner, self.map_path, now=later)])
+        board.set_point_mark(self.planner, first, None, now=NOW)
+        marks = json.loads((self.planner / board.MARKS_FILE).read_text(encoding="utf-8"))["marks"]
+        self.assertNotIn("p:" + first, marks)
+
+    def test_points_command_line(self):
+        data = self.tmp / "points.json"
+        data.write_text(json.dumps([{"title": "比较排序", "pages": [1, 10]}]), encoding="utf-8")
+        material = self.material_of("Slide Set 2 – Sorting.pdf")
+        with patch("sys.stdout.reconfigure", create=True), patch("builtins.print") as printed:
+            code = board.main(["set", "--item", "m:IMG0001:slides:2", "--material", material, "--data", str(data)],
+                              root=self.planner, map_path=self.map_path)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(printed.call_args[0][0])["points"][0]["title"], "比较排序")
+        data.write_text("[{\"title\": \"x\", \"pages\": [9, 1]}]", encoding="utf-8")
+        with patch("sys.stdout.reconfigure", create=True), patch("builtins.print") as printed:
+            code = board.main(["set", "--item", "m:IMG0001:slides:2", "--material", material, "--data", str(data)],
+                              root=self.planner, map_path=self.map_path)
+        self.assertEqual(code, 1)
+        self.assertIn("error", json.loads(printed.call_args[0][0]))
+
+    def test_a_damaged_points_file_is_never_overwritten(self):
+        path = self.planner / board.POINTS_FILE
+        path.write_text("{broken", encoding="utf-8")
+        self.assertTrue(any("知识点.json" in w for w in self.build()["warnings"]))
+        with self.assertRaises(board.BoardError):
+            board.set_points(self.planner, self.map_path, "m:IMG0001:slides:2",
+                             self.material_of("Slide Set 2 – Sorting.pdf"), [{"title": "x"}], now=NOW)
+        self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
 
     def test_a_damaged_marks_file_is_never_overwritten(self):
         path = self.planner / board.MARKS_FILE

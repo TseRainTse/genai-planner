@@ -43,7 +43,15 @@ import local_lock  # noqa: E402
 import planner  # noqa: E402
 
 MARKS_FILE = "清单进度.json"
+POINTS_FILE = "知识点.json"
 MATERIALS_FILE = "材料索引.json"
+# Knowledge points stay coarse (2026-11-21 the user: too fine makes the page too busy):
+# 2–4 big topics per lecture, short names; enforced when they are written.
+MAX_POINTS = 4
+MAX_POINT_TITLE = 20
+MAX_POINT_DETAIL = 200
+POINT_STATES = ("known", "fuzzy", "unknown")   # 会 / 模糊 / 不会
+POINT_ID = re.compile(r"^[0-9a-f]{10}$")
 SETTINGS_FILE = "规划设定.md"
 NEW_DAYS = 7          # a file first seen this recently is "新"
 UPCOMING_DAYS = 14    # the strip at the top of the board
@@ -133,6 +141,21 @@ def course_key(entry: dict) -> str:
 
 # ---------------------------------------------------------------- reading the sources
 
+def load_points(root) -> dict:
+    """{"version": 1, "items": {<lecture item id>: {material, version, updated_at, points: [...]}}}."""
+    path = Path(root) / POINTS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"version": 1, "items": {}}
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise BoardError("知识点.json 无法读取或已损坏，已停止写入以免覆盖。")
+    if (not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("items"), dict)
+            or any(not isinstance(v, dict) or not isinstance(v.get("points"), list) for v in data["items"].values())):
+        raise BoardError("知识点.json 的格式不认识，已停止写入以免覆盖。")
+    return data
+
+
 def load_marks(root) -> dict:
     path = Path(root) / MARKS_FILE
     try:
@@ -212,6 +235,7 @@ def _file_view(item, now) -> dict:
     path = item["path"]
     first = _parse(item.get("first_seen"))
     return {"name": PureWindowsPath(path).name, "path": path, "folder": str(PureWindowsPath(path).parent),
+            "material": item.get("id"), "status": item.get("status"),
             "pages": item.get("page_count") if isinstance(item.get("page_count"), int) else None,
             "first_seen": item.get("first_seen"), "updated_at": item.get("updated_at"),
             "new": bool(first and now - first <= timedelta(days=NEW_DAYS)),
@@ -249,6 +273,33 @@ def _groups(files, key, kind, prefix, marks, now) -> list[dict]:
     return rows
 
 
+def _attach_points(rows, points, marks) -> None:
+    """Knowledge points of each lecture row with the user's marks; None means not written yet."""
+    for row in rows:
+        entry = points.get(row["id"])
+        if entry is None:
+            row["points"], row["points_stale"] = None, False
+            continue
+        updated = _parse(entry.get("updated_at"))
+        current = {f["material"] for f in row["files"]}
+        newer = any(_parse(f["first_seen"]) and updated and _parse(f["first_seen"]) > updated for f in row["files"])
+        row["points_stale"] = entry.get("material") not in current or newer
+        row["points"] = []
+        for point in entry["points"]:
+            mark = marks.get("p:" + point["id"]) or {}
+            state = mark.get("state") if mark.get("state") in POINT_STATES else None
+            row["points"].append({**point, "state": state, "state_at": mark.get("at") if state else None})
+
+
+def _point_counts(rows) -> dict:
+    counts = {"known": 0, "fuzzy": 0, "unknown": 0, "unmarked": 0, "total": 0}
+    for row in rows:
+        for point in row.get("points") or []:
+            counts[point["state"] or "unmarked"] += 1
+            counts["total"] += 1
+    return counts
+
+
 def _date_view(item, names, ticks) -> dict:
     view = {k: item.get(k) for k in ("key", "title", "kind", "due_at", "url", "completed", "details", "source", "raw_due")}
     view["course_key"] = item.get("course_key")
@@ -276,6 +327,11 @@ def build(root, map_path=course_map.DEFAULT_MAP, *, now=None) -> dict:
         marks = load_marks(root)["marks"]
     except BoardError as exc:
         marks = {}
+        warnings.append(str(exc))
+    try:
+        points = load_points(root)["items"]
+    except BoardError as exc:
+        points = {}
         warnings.append(str(exc))
     chinese = _course_names(root, warnings)
     materials = _materials(root, warnings)
@@ -362,6 +418,7 @@ def build(root, map_path=course_map.DEFAULT_MAP, *, now=None) -> dict:
             else:
                 other.append(item)
         lectures = _groups(slides, key, "slides", "m", marks, now)
+        _attach_points(lectures, points, marks)
         exercises = _groups(sheets, key, "sheet", "x", marks, now)
         artemis_rows = []
         for artemis_id in course["artemis_ids"]:
@@ -384,6 +441,7 @@ def build(root, map_path=course_map.DEFAULT_MAP, *, now=None) -> dict:
                        "dates": dates, "slides": lectures, "exercises": exercises, "other": others,
                        "stats": {"slides": {"done": sum(r["done"] for r in lectures), "total": len(lectures)},
                                  "exercises": {"done": sum(r["done"] for r in exercises), "total": len(exercises)},
+                                 "points": _point_counts(lectures),
                                  "new": sum(r["new"] for r in lectures + exercises)}})
     # 漏录检查: dates the latest snapshots mention that the check record lacks (date_audit.py).
     missing = []
@@ -425,15 +483,139 @@ def set_mark(root, map_path, item_id, done, *, now=None) -> dict:
             raise BoardError(str(exc)) from None
         entry = checks.get(int(exercise))
         return {"item": item_id, "done": entry is not None, "at": entry.get("at") if entry else None}
+    at = _write_mark(root, item_id, "done" if done else None, now)
+    return {"item": item_id, "done": done, "at": at}
+
+
+def _write_mark(root, key, state, now):
+    """Set (state) or clear (None) one entry of 清单进度.json; returns its time or None."""
     at = _now(now).isoformat(timespec="seconds")
-    with _lock, local_lock.directory_lock(root / MARKS_FILE, wait=True):
+    with _lock, local_lock.directory_lock(Path(root) / MARKS_FILE, wait=True):
         data = load_marks(root)
-        if done:
-            data["marks"][item_id] = {"state": "done", "at": at}
-        elif data["marks"].pop(item_id, None) is None:
-            return {"item": item_id, "done": False, "at": None}
+        if state:
+            data["marks"][key] = {"state": state, "at": at}
+        elif data["marks"].pop(key, None) is None:
+            return None
         try:
-            planner._write_json(root / MARKS_FILE, data)
+            planner._write_json(Path(root) / MARKS_FILE, data)
         except planner.PlanError as exc:
             raise BoardError(str(exc)) from None
-    return {"item": item_id, "done": done, "at": at if done else None}
+    return at if state else None
+
+
+# ---------------------------------------------------------------- knowledge points
+
+def point_id(item_id, title) -> str:
+    """Stable id of a point: the lecture row and its name, so a rewrite keeps the user's marks."""
+    name = re.sub(r"\s+", " ", title.strip()).lower()
+    return hashlib.sha256(f"{item_id}|{name}".encode("utf-8")).hexdigest()[:10]
+
+
+def set_point_mark(root, point, state, *, now=None) -> dict:
+    """The user's own judgement of one knowledge point: known / fuzzy / unknown, or None to clear."""
+    if not isinstance(point, str) or not POINT_ID.match(point):
+        raise BoardError("知识点编号无效。")
+    if state is not None and state not in POINT_STATES:
+        raise BoardError("状态只能是 known（会）、fuzzy（模糊）、unknown（不会）或清除。")
+    if not any(p.get("id") == point for entry in load_points(root)["items"].values() for p in entry["points"]):
+        raise BoardError("没有这个知识点，请刷新页面。")
+    at = _write_mark(root, "p:" + point, state, now)
+    return {"point": point, "state": state, "at": at}
+
+
+def _clean_points(item_id, data, page_count) -> list[dict]:
+    if isinstance(data, dict):
+        data = data.get("points")
+    if not isinstance(data, list) or len(data) > MAX_POINTS:
+        raise BoardError(f"知识点必须是列表，每讲最多 {MAX_POINTS} 个（要按大块分，不要细）。空列表表示这份课件不列知识点。")
+    result, seen = [], set()
+    for raw in data:
+        if not isinstance(raw, dict) or set(raw) - {"title", "pages", "detail"}:
+            raise BoardError("每个知识点只能有 title、pages、detail。")
+        title = raw.get("title")
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > MAX_POINT_TITLE:
+            raise BoardError(f"知识点名称必须是 1–{MAX_POINT_TITLE} 个字。")
+        pages = raw.get("pages")
+        if pages is not None:
+            if (not isinstance(pages, list) or len(pages) != 2 or any(type(p) is not int for p in pages)
+                    or not 1 <= pages[0] <= pages[1] or (page_count and pages[1] > page_count)):
+                raise BoardError(f"「{title.strip()}」的页码必须是 [起页, 末页]，在课件页数以内。")
+        detail = raw.get("detail")
+        if detail is not None and (not isinstance(detail, str) or len(detail) > MAX_POINT_DETAIL):
+            raise BoardError(f"说明最多 {MAX_POINT_DETAIL} 个字。")
+        ident = point_id(item_id, title)
+        if ident in seen:
+            raise BoardError(f"知识点「{title.strip()}」重复了。")
+        seen.add(ident)
+        point = {"id": ident, "title": title.strip(), "pages": pages}
+        if detail and detail.strip():
+            point["detail"] = detail.strip()
+        result.append(point)
+    return result
+
+
+def set_points(root, map_path, item_id, material, data, *, now=None) -> dict:
+    """Write (replace) the knowledge points of one lecture row, read from one of its current files."""
+    root = Path(root)
+    row = _find(build(root, map_path, now=now), item_id) if isinstance(item_id, str) else None
+    if row is None or row["kind"] != "slides":
+        raise BoardError("只有课程清单里的讲次（课件）可以写知识点。")
+    file = next((f for f in row["files"] if f["material"] == material), None)
+    if file is None:
+        raise BoardError("material 必须是这一讲当前的一个课件（材料索引里的编号）。")
+    points = _clean_points(item_id, data, file["pages"])
+    planner.assert_safe_data(points)
+    entry = {"material": material, "file": file["name"], "updated_at": _now(now).isoformat(timespec="seconds"),
+             "points": points}
+    with _lock, local_lock.directory_lock(root / POINTS_FILE, wait=True):
+        stored = load_points(root)
+        stored["items"][item_id] = entry
+        try:
+            planner._write_json(root / POINTS_FILE, stored)
+        except planner.PlanError as exc:
+            raise BoardError(str(exc)) from None
+    return {"item": item_id, **entry}
+
+
+def points_todo(root, map_path, course=None, *, now=None) -> list[dict]:
+    """Lecture rows whose knowledge points are missing or older than their files (for the nightly task)."""
+    board = build(root, map_path, now=now)
+    rows = []
+    for c in board["courses"]:
+        if course and c["course_key"] != course:
+            continue
+        for row in c["slides"]:
+            if row["points"] is None or row["points_stale"]:
+                rows.append({"item": row["id"], "course_key": c["course_key"], "label": row["label"],
+                             "reason": "stale" if row["points"] is not None else "missing",
+                             "files": [{k: f[k] for k in ("material", "name", "path", "pages", "status")} for f in row["files"]]})
+    return rows
+
+
+def main(argv=None, *, root=None, map_path=course_map.DEFAULT_MAP) -> int:
+    """`planner.py points todo [--course KEY]` / `planner.py points set --item ID --material ID --data FILE`."""
+    import argparse
+    parser = argparse.ArgumentParser(prog="planner.py points", description="课程清单的知识点（每讲 2–4 个大块）")
+    commands = parser.add_subparsers(dest="command", required=True)
+    todo = commands.add_parser("todo", help="还没写知识点或课件更新过的讲次")
+    todo.add_argument("--course")
+    written = commands.add_parser("set", help="写入（替换）一讲的知识点")
+    written.add_argument("--item", required=True, help="清单编号，例如 m:INHN0002:slides:5")
+    written.add_argument("--material", required=True, help="这一讲课件在材料索引里的编号")
+    written.add_argument("--data", type=Path, required=True, help="JSON：[{title, pages:[起页,末页], detail?}]，最多 4 个")
+    args = parser.parse_args(argv)
+    root = Path(root or planner.DEFAULT_DIR)
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        if args.command == "todo":
+            result = {"todo": points_todo(root, map_path, args.course)}
+        else:
+            try:
+                data = json.loads(args.data.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise BoardError("--data 文件无法读取或不是 JSON。")
+            result = set_points(root, map_path, args.item, args.material, data)
+    except BoardError as exc:
+        result = {"error": str(exc)}
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+    return 0 if "error" not in result else 1

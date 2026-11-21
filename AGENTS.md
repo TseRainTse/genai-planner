@@ -95,7 +95,7 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `moodle_render.py` | HTML 转结构化文字、Markdown 表格、纯文字标签与课程顺序 |
 | `artemis.py` | Artemis 客户端：TUM ID 密码登录、课程、讲座附件、下载；复用 `moodle_sync` 同步 |
 | `moodle_web.py` | 本机网页界面的后端：Starlette JSON 接口，只听 127.0.0.1，调用与 MCP 相同的带保护工具 |
-| `course_board.py` | 课程清单（首页）：按课程列日期、讲次课件、习题和其他资料；只读本地文件（对照表、材料索引、检查记录、Artemis 勾选），`set_mark()` 只写 `<学习根目录>\Planner\清单进度.json`（Artemis 练习写 `Artemis练习.json`）；不连 Moodle/Artemis |
+| `course_board.py` | 课程清单（首页）：按课程列日期、讲次课件、习题和其他资料；只读本地文件（对照表、材料索引、检查记录、Artemis 勾选），`set_mark()` 只写 `<学习根目录>\Planner\清单进度.json`（Artemis 练习写 `Artemis练习.json`）；知识点 `知识点.json`（`set_points`，命令 `planner.py points todo/set`）；不连 Moodle/Artemis |
 | `date_audit.py` | 漏录检查：读最新一次检查的课程主页、公告和老师/助教帖子快照，找出提到了、但 `检查记录.json` 里没有的考核类日期；只找线索不录入，唯一写入是 `<学习根目录>\Planner\漏录忽略.json` |
 | `focus.py` | 番茄钟和专注统计：`<学习根目录>\Planner\专注记录.json` 里的计时状态、记录和设置；统计是纯函数 `compute_stats()`；不连 Moodle/Artemis |
 | `artemis_checks.py` | Artemis 练习页上用户自己的勾选：`<学习根目录>\Planner\Artemis练习.json`（键 `<课程id>:<练习id>`），原子写入、损坏拒写；不连 Artemis |
@@ -120,7 +120,7 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `tests/test_artemis.py` | Artemis 离线测试：解析、网址白名单、登录只试一次、401 重登一次、脱敏、下载、同步，样例在 `tests/fixtures/artemis/` |
 | `tests/test_web.py` | 网页接口离线测试：令牌/Host/Origin 校验、路由参数、确认才写入、打开文件夹限制、串行执行 |
 | `tests/test_course_map.py` | 对照表解析离线测试，虚构样例 `tests/fixtures/course_map.md` |
-| `tests/test_course_board.py` | 课程清单离线测试：讲次/习题编号识别、分组、其他资料、日期、Artemis 勾选、标记写入与新版本后保留、损坏不覆盖、只读 |
+| `tests/test_course_board.py` | 课程清单离线测试：讲次/习题编号识别、分组、其他资料、日期、Artemis 勾选、标记写入与新版本后保留、损坏不覆盖、只读；知识点的限制、重写保留标记、课件更新后待更新、命令行 |
 | `tests/test_date_audit.py` | 漏录检查离线测试：各种日期写法、列表引导句、某周、学生帖子不算、只读最新完成的检查、忽略与损坏不覆盖 |
 | `tests/test_focus.py` | 番茄钟离线测试：暂停不计时、晚看时按真实结束时刻记录、自动休息与长休息、提前结束/放弃、跨午夜拆分、统计口径、补录不重叠、导入导出、网页路由 |
 | `tests/test_planner.py` | 计划文件离线测试：选哪天、之前没完成的任务、打勾校验与原子写入、损坏不覆盖、欠账与 `carry_of`、计划检查，样例在 `tests/fixtures/planner/` |
@@ -427,6 +427,15 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
     - 标记：只有「没做 / 做完」两档。编号 `m:<课程>:slides:<n>`、`x:<课程>:sheet:<n>`、没编号的 `m:`/`x:` + `<课程>:f:<同步身份的哈希>`、
       Artemis `a:<课程>:<练习>`。编号不含文件版本，老师传新版本后标记保留，页面提示「做完后又有新文件」。`set_mark` 只接受当前清单里真实存在的编号，
       不需要 confirm；`清单进度.json` 损坏或版本不认识时拒绝写入。Artemis 的勾和「Artemis 练习」页共用 `Artemis练习.json`。
+    - **知识点**（第 2 步，2026-11-21 完成）：`<学习根目录>\Planner\知识点.json` =
+      `{version: 1, items: {<讲次编号 m:…>: {material, file, updated_at, points: [{id, title, pages?, detail?}]}}}`，只给讲次（课件）写，
+      每讲最多 4 个、名字最多 20 个字、说明最多 200 字、页码在课件页数内，空列表表示这份文件不列知识点；只能经
+      `planner.py points set --item --material --data`（或 `course_board.set_points`）写。知识点编号是讲次编号加名字的哈希，重写同名知识点时
+      用户的标记保留。用户标「会/模糊/不会」存在 `清单进度.json` 的 `p:<编号>`（`known/fuzzy/unknown`，网页 `POST /api/board/point`，
+      再点一次取消）。讲次里有比 `updated_at` 新的文件、或写知识点用的那个课件版本已不是当前版本，就标「课件更新过，知识点待更新」，
+      `planner.py points todo` 同时列出没写的（missing）和要更新的（stale）。网页里知识点默认收起，讲次行只显示「会 1 · 模糊 1 · 未标 2」，
+      课程标题也有合计；筛选多了「不会或模糊」。2026-11-21 从材料索引已有摘要整理了 33 讲、108 个知识点（平均每讲约 3 个），
+      剩下 9 讲是还没读过的课件，留给每晚任务（规则写在每晚说明第 3 节）。
     - 文件不能从网页直接打开（`/api/open-folder` 只开文件夹），每行有「打开文件夹」；经 Tailscale 远程访问时不显示这个按钮。
     - 日期：有 `due_at` 的按时刻；没有 `due_at` 但 `raw_due` 以 `YYYY-MM-DD` 开头的显示为「时间待定」并按那天排序（`YYYY-MM-DD 那周` 显示为「12/14 那周」，那周结束前一直列出）；完全没有日期、未完成的 exam/registration/withdrawal/project 显示为「日期未定」排在最后；同一门课同类同一天已有精确时刻的，只有日期的那条不再重复显示。**清单只显示检查记录里的日期**：2026-11-21 发现离散结构 1/12、1/26 短测和数学分析 12/10、1/14、1/28 加分测验只写在课程主页和考核汇总里、从没 ingest，已补录（来源 `moodle:shorttests-121036`、`moodle:bonustests-121121`、`artemis:shorttests-626`）；同日又补录生成式 AI 现场作业 2/3、期中/期末展示（`moodle:assessments-121084`）和编程基础监督练习 2（`artemis:assessments-585`）。每晚/日间说明里已要求远期测验日期、按周公布的考核和「一共几次」的每一次都要 ingest。
     - 界面：最上面「近 14 天」所有课的截止/测验/报名；每门课一个可折叠块（展开状态和筛选「没做完/本周新增/全部」存在 localStorage），

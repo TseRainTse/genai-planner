@@ -872,6 +872,8 @@ def main(argv=None):
     revised.add_argument('--reason', required=True)
     materials = commands.add_parser('materials', help='本地材料队列')
     materials.add_argument('args', nargs=argparse.REMAINDER)
+    points = commands.add_parser('points', help='课程清单的知识点：todo 列出待写的讲次，set 写入一讲的知识点')
+    points.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     try:
@@ -887,6 +889,8 @@ def main(argv=None):
             result = sibling('study_feedback').summarize(args.root, args.date)
         elif args.command == 'materials':
             return sibling('study_materials').main(args.args, root=args.root)
+        elif args.command == 'points':
+            return sibling('course_board').main(args.args, root=args.root)
         else:
             runtime = sibling('planner_runtime')
             if args.command == 'prepare':

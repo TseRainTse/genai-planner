@@ -685,3 +685,16 @@ table.records td.actions { white-space: nowrap; }
 .board-missing h2 { font-size: 1.05rem; margin: 0 0 4px; }
 .board-missing > p { margin: 0 0 6px; }
 .board-miss .what div + div { margin-top: 2px; }
+.board-points-todo { margin-top: 4px; }
+.board-points { margin-top: 6px; font-size: .9rem; }
+.board-points > summary { cursor: pointer; color: var(--muted); width: fit-content; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.board-point { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 6px 0 6px 12px;
+  border-left: 2px solid var(--line); margin-top: 4px; }
+.board-point .pt-text { min-width: 0; overflow-wrap: anywhere; }
+.pt-marks { flex: none; display: inline-flex; background: var(--panel-2); border-radius: 999px; padding: 2px; box-shadow: 0 0 0 1px var(--line); }
+.pt-marks button { border: 0; background: transparent; color: var(--muted); padding: 2px 10px; border-radius: 999px; cursor: pointer; font: inherit; font-size: .82rem; }
+.pt-marks button:hover:not(:disabled) { color: var(--text); }
+.pt-marks button.on.pt-known { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
+.pt-marks button.on.pt-fuzzy { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+.pt-marks button.on.pt-unknown { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+@media (max-width: 760px) { .board-point { flex-direction: column; gap: 4px; } }

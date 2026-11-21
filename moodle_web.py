@@ -230,6 +230,16 @@ class Api:
         data = await self.body(request)
         return await self.boarded(course_board.set_mark, data.get("item"), data.get("done"))
 
+    async def board_point(self, request: Request):
+        """The user's own judgement of one knowledge point (会/模糊/不会); writes 清单进度.json only."""
+        data = await self.body(request)
+        def work():
+            try:
+                return course_board.set_point_mark(self.planner_dir, data.get("point"), data.get("state"))
+            except course_board.BoardError as exc:
+                raise BadRequest(str(exc))
+        return await run_in_threadpool(work)
+
     async def board_dismiss(self, request: Request):
         """漏录检查: the user says a flagged date is not an assessment (writes 漏录忽略.json only)."""
         data = await self.body(request)
@@ -636,6 +646,7 @@ def create_app(tools: dict, *, token: str, port: int, map_path: Path = course_ma
         Route("/api/board", _endpoint(api.board)),
         Route("/api/board/mark", _endpoint(api.board_mark), methods=["POST"]),
         Route("/api/board/dismiss", _endpoint(api.board_dismiss), methods=["POST"]),
+        Route("/api/board/point", _endpoint(api.board_point), methods=["POST"]),
         Route("/api/plan", _endpoint(api.plan)),
         Route("/api/progress", _endpoint(api.progress), methods=["POST"]),
         Route("/api/focus", _endpoint(api.focus_state)),

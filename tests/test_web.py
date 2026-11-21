@@ -373,6 +373,9 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("不在当前的可能漏录里", data["error"])
         self.assertFalse((self.planner_dir / "漏录忽略.json").exists())
+        status, data = self.post("/api/board/point", {"point": "0123456789", "state": "known"})
+        self.assertEqual(status, 400)
+        self.assertIn("没有这个知识点", data["error"])
         self.assertEqual(self.calls, [])  # the board never logs in or calls Moodle/Artemis
 
     def test_damaged_artemis_ticks_are_never_overwritten(self):

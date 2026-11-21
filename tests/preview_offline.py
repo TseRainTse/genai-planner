@@ -188,7 +188,22 @@ def board_demo(case):
         f"- Tue, {later(40)}, 6:30 - 7:30 PM\nMid-term presentations: week of {later(16)}\n"}), encoding="utf-8")
     run.joinpath("receipt.json").write_text(json.dumps({"pages": [
         {"course_key": "IMG0001", "course_id": 900001, "paths": [str(page)]}]}), encoding="utf-8")
+    # Coarse knowledge points for two lectures; lecture 4 was updated after its points were written.
+    import course_board
+    lecture = lambda n: next(i for i in items.values() if f"Lecture {n} - " in i["path"])
+    topics = {1: [("命题与真值表", [3, 18]), ("集合与运算", [19, 40]), ("归纳证明", [41, 48])],
+              4: [("图的表示", [2, 15]), ("遍历：BFS 与 DFS", [16, 30], "按层与按深度两种顺序"), ("最短路径", [31, 44])]}
+    stored = {}
+    for n, rows in topics.items():
+        item = f"m:IMG0001:slides:{n}"
+        stored[item] = {"material": lecture(n)["id"], "file": Path(lecture(n)["path"]).name,
+                        "updated_at": when(-40 if n == 1 else -30),
+                        "points": [{"id": course_board.point_id(item, t), "title": t, "pages": p,
+                                    **({"detail": rest[0]} if rest else {})} for t, p, *rest in rows]}
+    planner_dir.joinpath("知识点.json").write_text(json.dumps({"version": 1, "items": stored}, ensure_ascii=False), encoding="utf-8")
     marks = {f"m:IMG0001:slides:{n}": {"state": "done", "at": when(-30 + 7 * n)} for n in (1, 2, 3)}
+    for (n, index), state in {(1, 0): "known", (1, 1): "fuzzy", (4, 2): "unknown"}.items():
+        marks["p:" + stored[f"m:IMG0001:slides:{n}"]["points"][index]["id"]] = {"state": state, "at": when(-1)}
     marks["x:IMG0001:sheet:1"] = {"state": "done", "at": when(-30)}
     planner_dir.joinpath("清单进度.json").write_text(json.dumps({"version": 1, "marks": marks}), encoding="utf-8")
 
