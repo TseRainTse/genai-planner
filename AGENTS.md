@@ -103,7 +103,8 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `practice.py` | Java 练习题：在临时目录编译 `src\`（或 `--solution` 时 `答案\`）和 `test\`，用 JUnit 5 跑测试并输出 JSON；`--init-runner` 生成 `运行测试.bat` |
 | `docs/nightly-plan/` | 每晚学习计划（进阶、可选）：设置方法 `README.md`、给定时任务看的 `每晚任务说明.md`、`规划设定.模板.md`；各人复制到本机后修改 |
 | `course_map.py` | 解析 `<学习根目录>\课程对照表.md`：每门课的本地文件夹、Moodle/Artemis 编号和同步目标 |
-| `web/` | 网页界面前端（`index.html`、`app.js`、`style.css`，纯原生 JS，无外部资源）；首页是课程清单（`#/`），旧的每日计划在「历史计划」（`#/history`），暖色浅色/深色两套主题 |
+| `docs/DESIGN_SYSTEM.md` | 网页界面设计规范：定位、颜色/字体/间距令牌、组件、状态、响应式、无障碍、番茄钟页规格；改界面前先读 |
+| `web/` | 网页界面前端（`index.html`、`app.js`、`style.css`，纯原生 JS，无外部资源）；首页是课程清单（`#/`），旧的每日计划在「历史计划」（`#/history`）；夜景玻璃深色主题（2026-11-22），规范见 `docs/DESIGN_SYSTEM.md` |
 | `moodle-ui.bat` | 双击启动网页界面（`tum_moodle_auto.py ui`），关窗口即退出；有终端窗口，排查问题时用 |
 | `app_window.py` | 桌面快捷方式启动网页界面（`ui --app`）：没有终端，页面在用户的 Chrome 里开新标签页；单实例、提示框、日志、创建快捷方式 |
 | `web/app.ico`、`web/icon.png` | 程序图标（2026-10-23 用户选定：TUM 蓝平滑圆角方块 + 白色学士帽 + 金色流苏，扁平简洁），快捷方式和页面图标用；ico 含 16–256 像素 |
@@ -285,13 +286,17 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
      `GET /api/plan?date=` 和 `POST /api/progress {date, task, state}` 只经 `planner.py` 读写规划文件夹（默认
      `<学习根目录>\Planner`，`--planner` 可改），**不调用工具、不登录**，所以打开首页不需要联网。打勾可随时改，不需要 `confirm`，
      但只接受计划里真实存在的任务编号，`dropped`（不再补）只对 `origin: "debt"` 的任务。格式见第 10 项。
-   - **样式**（用户 2026-10-22 选定，不要改回原来的通用蓝色后台风格）：浅色是暖色纸感（米色 `#f4f2ea` 背景、Georgia
-     衬线标题、陶土橙 `#c96442`），深色是同色系夜间版；数字（统计卡、日期）用 `--digits`（Cambria），因为 Georgia 的数字是
-     高低错落的旧式数字（用户觉得「没对齐」）；侧栏底部有浅色/深色开关，默认跟随系统，手动选择存在 localStorage。
-     课程颜色按 `course_key` 前缀（INHN0001/0002 橙、0004 蓝、0011 绿、0014 紫、0003 棕、CITHN2014 金、MGTHN0133 灰、
-     research 靛蓝、extracurricular 青）。2026-10-24 试过瑞士国际主义风格（12 栏网格、黑/米白/红、Inter 字体、顶部编号导航），
-     2026-10-25 用户要求回退到这套暖色设计，Inter 字体也已删除；除非用户再提，不要重做。界面检查用
-     `tests/preview_offline.py`（虚构计划，不登录）。
+   - **样式：夜景玻璃，只有深色**（2026-11-22 用户给了一张深色财务仪表盘模板，选定方案 A；规范见 `docs/DESIGN_SYSTEM.md`）：
+     整页铺 CSS 画的夜景光斑（`body::before`，71 层渐变，种子固定，左上角保持暗），内容在深色玻璃面板上（较密的半透明底 +
+     淡光泽 + 细亮边；**面板、导航栏不用 `backdrop-filter`**：2026-11-22 用户反馈卡顿，实测每块面板实时模糊让滚动时 Chrome 合成线程的
+     工作多 3–9 倍，只留给对话框和阅读侧栏），苔绿 `#7cc58c` 到黄绿 `#cfdc5b` 的渐变只用于进度（计时圆环、进度条、柱状图、热力图）。
+     标题和大数字用 Segoe UI Variable Display 细体，正文 Segoe UI Variable Text，不下载字体。左侧 88px 玻璃导航栏是图标加小字
+     （当前页白色实心圆、`aria-current`；手机上变成顶部横向可滑动的一条，当前项自动滚进可见区）；顶栏是按时间的问候、日期、
+     正在计时的番茄钟胶囊（`#nav-timer`，点了去番茄钟页）和「仅本机」。**没有浅色/深色开关**（`moodle-ui-theme` 的 localStorage 不再读）。
+     课程颜色仍按 `course_key` 前缀，只是调亮适配深色。课程标识用圆点，不用一侧粗竖条（Impeccable 规则 side-tab）。
+     以前的暖色纸感（2026-10-22 至 2026-11-21）和瑞士国际主义风格（2026-10-24 试过、次日回退）都已停用；除非用户再提，不要改回。
+     界面检查用 `tests/preview_offline.py`（虚构计划，不登录）；玻璃是半透明的，对比度要按玻璃下最亮的背景实测（2026-11-22 用
+     Playwright 隐藏文字截图逐个文字框测过 10 个页面 × 1440/1024/375 宽，全部 ≥ 4.5:1）。
 7. **Artemis**（`artemis.py`，事实见上文「Artemis」）：`TumArtemis(credentials)` 由 `make_artemis_client()` 构造，
    传入 `Credentials.get`，和 Moodle 共用凭据；`artemis.py` 自己不碰 keyring。懒登录：没有 `jwt` cookie 时先登录；
    请求返回 401 时重新登录并重试一次；登录被拒（401）直接报错，不重试。不跟随跳转，遇到跳转报错。
@@ -361,7 +366,7 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
       加上顺延超过目标时提示超出多少。已在别处完成的副本隐藏；没勾过的、原项已完成/放弃的自动副本下次顺延时删除。
       前一份计划的「之前没完成的」不再列出已经顺延进今天的项。`planner.py carry <日期>` 给今天或以后已发布的计划补顺延
       （同样校验和保护已勾选任务）。目标日当天 23:30 以后还没勾的任务也会顺延（`debt` 的截止是目标日，不是运行日）。
-    - **计划日历**（2026-10-25 用户要求）：今日计划页最上方是月历看板，有计划的日子可点、底部细条是完成比例，今天的日期是橙色，
+    - **计划日历**（2026-10-25 用户要求）：今日计划页最上方是月历看板，有计划的日子可点、底部细条是完成比例，今天的日期用强调色，
       正在看的那天高亮；数据是 `planner.view()` 的 `calendar`（每个计划文件的日期、是否盘点、标题、任务数、done/dropped 数、half 数）。
       **开学盘点不算某一天的计划**：`kind: "inventory"` 的计划不进月历格子，而是月历左边单独的「开学盘点」卡片；它的页面顶部写
       「开学盘点」而不是日期，前一天/后一天按钮也跳过它。网址仍是 `#/plan/<盘点日期>`。
@@ -404,7 +409,8 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
       课程名取对照表文件夹名（如 `INHN0002 Fundamentals of Programming` → Fundamentals of Programming），另加「科研」「其他」。
       **番茄钟页只选课程**（2026-11-21 用户要求，原来的下拉框混着计划任务、太丑）：「专注于」是一排课程按钮（带课程色圆点，再点一次取消），
       下面一个可选的「具体在做什么」；不再列出计划任务。从历史计划页「专注这项」带来的任务，在课程不变时仍保留 `plan_task` 关联。
-      全站 `select.field` 去掉系统箭头，改成主题色的细箭头。
+      全站 `select.field` 去掉系统箭头，改成主题色的细箭头。2026-11-22 用户选定布局 A：课程按钮放进计时卡、表盘下方、开始按钮上方；
+      专注进行中收起成一行加「更改」。页面规格、颜色令牌（含对比度用的 `--accent-text`、`--accent-fill`）见 `docs/DESIGN_SYSTEM.md`。
     - 写入用 `planner._write_json`（临时文件 + `os.replace`），并以 `local_lock.directory_lock(<文件路径>, wait=True)` 跨进程串行；
       文件损坏或版本不认识时拒绝写入。删除记录、导入备份需要 `confirm: true`；导入只添加（同 id 或时间重叠的跳过）。
     - 提醒：Web Audio 生成的提示音 + 浏览器通知（点「开始」时请求权限）。通知权限按「地址+端口」记，所以 `ui` 现在优先用固定端口

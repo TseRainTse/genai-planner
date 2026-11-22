@@ -215,26 +215,18 @@ function confirmDialog(title, body, okText = "确定") {
   });
 }
 
-// ---------------------------------------------------------------- theme
-// Light and dark follow the system until the user picks one; the choice is a per-browser convenience.
+// ---------------------------------------------------------------- top bar
+// Dark "night glass" only (2026-11-22); the top bar greets by the time of day and shows today's date.
 
-const THEME_KEY = "moodle-ui-theme";
-const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-let themeChoice = null;
-try { themeChoice = localStorage.getItem(THEME_KEY); } catch (e) { /* private window: system theme */ }
-function applyTheme() {
-  if (themeChoice === "light" || themeChoice === "dark") document.documentElement.dataset.theme = themeChoice;
-  else delete document.documentElement.dataset.theme;
-  const effective = document.documentElement.dataset.theme || (darkQuery.matches ? "dark" : "light");
-  document.querySelectorAll(".mode button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === effective)));
+function greetingText(hour) {
+  return hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 13 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
 }
-document.querySelectorAll(".mode button").forEach(b => b.addEventListener("click", () => {
-  themeChoice = b.dataset.mode;
-  try { localStorage.setItem(THEME_KEY, themeChoice); } catch (e) { /* kept for this page only */ }
-  applyTheme();
-}));
-darkQuery.addEventListener("change", applyTheme);
-applyTheme();
+function updateTopbar() {
+  const now = new Date();
+  const greet = $("#greet"), date = $("#today-date");
+  if (greet) greet.textContent = greetingText(now.getHours());
+  if (date) date.textContent = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${WEEKDAYS[now.getDay()]}`;
+}
 
 // ---------------------------------------------------------------- formatting
 
@@ -905,7 +897,7 @@ function practiceBox(practice) {
   const meta = [
     practice.attempt_state === "untouched" ? "最近检测：未作答（仍为框架）" : checked ? `最近检测：已作答 · ${passed} / ${total} 个测试点` : "尚无可靠检测记录",
     !checked && total ? `${total} 个测试点` : null,
-    level ? "难度 " + "★".repeat(level) + "☆".repeat(Math.max(0, 3 - level)) : null,
+    level ? `难度 ${level}/3` : null,
     checkedAt && !isNaN(checkedAt) ? `检测于 ${shortDate(isoDate(checkedAt))} ${timeLabel(checkedAt)}` : null,
   ].filter(Boolean).join(" · ");
   return h("div", { class: "code" },
@@ -1067,7 +1059,7 @@ function timerTick() {
     document.title = `${a.paused ? "⏸ " : ""}${text} ${MODE_NAMES[a.mode]} · TUM 小助理`;
     if (badge) {
       badge.hidden = false;
-      badge.textContent = (a.paused ? "⏸ " : "") + text;
+      badge.textContent = (a.paused ? "暂停 " : "") + text;
       badge.classList.toggle("brk", isBreak(a.mode));
     }
     if (!a.paused && remaining <= 0) timerSettle();
@@ -1175,7 +1167,7 @@ async function taskPicker() {
   const choices = await focusCourses();
   let chosen = "";
   let linked = null;
-  const chips = h("div", { class: "course-chips", role: "group", "aria-label": "课程" });
+  const chips = h("div", { class: "course-chips", role: "group", "aria-labelledby": "focus-picker-label" });
   const title = h("input", { class: "field", maxlength: "120", placeholder: "具体在做什么（可选）", "aria-label": "具体内容" });
   const current = () => {
     const task = { title: title.value.trim() || null };
@@ -1201,6 +1193,15 @@ async function taskPicker() {
   const chip = (key, name) => h("button", { type: "button", class: "course-chip " + courseClass(key), "data-key": key,
     onclick: () => { chosen = chosen === key ? "" : key; mark(); save(); } }, h("i"), name);
   chips.append(...choices.active.map(([key, name]) => chip(key, name)));
+  // Arrow keys, Home and End move between courses (Tab still reaches each one).
+  chips.addEventListener("keydown", e => {
+    const list = [...chips.children];
+    const at = list.indexOf(document.activeElement);
+    const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[e.key];
+    if (at < 0 || to === undefined) return;
+    e.preventDefault();
+    list[(to + list.length) % list.length].focus();
+  });
   title.addEventListener("change", save);
   const set = task => {
     task = task || {};
@@ -1213,7 +1214,8 @@ async function taskPicker() {
     title.value = task.title || "";
   };
   mark();
-  const element = h("div", { class: "picker" }, chips, title);
+  const element = h("div", { class: "picker focus-picker", id: "focus-picker" },
+    h("div", { class: "picker-label", id: "focus-picker-label" }, "专注于"), chips, title);
   return { element, set, current, editing: () => document.activeElement === title };
 }
 
@@ -1247,6 +1249,18 @@ function focusPage(picker) {
     ring.append(c);
     return c;
   };
+  // The progress arc runs moss green to lime, the one place besides bars where the gradient appears.
+  const defs = document.createElementNS(NS, "defs");
+  const grad = document.createElementNS(NS, "linearGradient");
+  for (const [k, v] of Object.entries({ id: "ring-grad", x1: "0", y1: "0", x2: "1", y2: "1" })) grad.setAttribute(k, v);
+  for (const [offset, color] of [["0", "var(--accent)"], ["1", "var(--lime)"]]) {
+    const stop = document.createElementNS(NS, "stop");
+    stop.setAttribute("offset", offset);
+    stop.style.stopColor = color;  // CSSOM, allowed by the page's CSP (a style attribute would not be)
+    grad.append(stop);
+  }
+  defs.append(grad);
+  ring.append(defs);
   circle("track");
   const arc = circle("arc");
   arc.setAttribute("stroke-dasharray", String(CIRC));
@@ -1258,9 +1272,15 @@ function focusPage(picker) {
   const lengths = h("div", { class: "seg lengths", role: "group", "aria-label": "专注时长" });
   const controls = h("div", { class: "controls" });
   const cycle = h("div", { class: "cycle" });
-  const taskLine = h("div", { class: "task-line" });
-  const card = h("section", { class: "timer-card" },
-    modes, lengths, h("div", { class: "dial" }, ring, h("div", { class: "dial-text" }, clock, label)), taskLine, controls, cycle,
+  // The chosen course: the picker while it can be chosen, one line while a focus runs (with 更改 to reopen it).
+  let changing = false;
+  const taskText = h("span", { class: "task-text" });
+  const changeButton = h("button", { type: "button", class: "btn ghost tiny task-change", "aria-controls": "focus-picker",
+    onclick: () => { changing = !changing; render(); } });
+  const taskLine = h("div", { class: "task-line" }, taskText, changeButton);
+  const card = h("section", { class: "timer-card", "aria-label": "番茄钟" },
+    h("div", { class: "timer-head" }, modes, lengths),
+    h("div", { class: "dial" }, ring, h("div", { class: "dial-text" }, clock, label)), taskLine, picker.element, controls, cycle,
     h("div", { class: "timer-foot" },
       button("全屏专注", () => toggleZen(), "btn ghost tiny zen-toggle"),
       button("设置", () => focusSettings(), "btn ghost tiny")));
@@ -1268,8 +1288,6 @@ function focusPage(picker) {
   const goalBox = h("div");
   const records = h("div");
   const aside = h("aside", { class: "focus-aside" },
-    h("div", { class: "pcard" }, h("h3", null, "专注于"), picker.element,
-      h("p", { class: "muted small picker-note" }, "专注时间记到选中的课程上；再点一次取消。")),
     h("div", { class: "pcard" }, h("h3", null, "今天"), goalBox),
     h("div", { class: "pcard" }, h("h3", null, "今天的记录"), records,
       h("p", { class: "small" }, h("a", { href: "#/stats" }, "查看专注统计 →"))));
@@ -1309,16 +1327,28 @@ function focusPage(picker) {
     // Focus length: a few common choices plus any length; the choice becomes the default.
     const current = s.settings.focus_minutes;
     lengths.hidden = !!a || mode !== "focus";
-    lengths.replaceChildren(...[...new Set([...FOCUS_LENGTHS, current])].sort((x, y) => x - y).map(m =>
-      h("button", { type: "button", class: m === current ? "on" : "", "aria-pressed": String(m === current),
-        onclick: () => setFocusLength(m) }, m === 60 ? "1 小时" : `${m} 分钟`)),
-      h("button", { type: "button", onclick: () => customFocusLength(current) }, "自定义…"));
+    // Narrow cards show only the number ("25"); the button's name always says the full length.
+    lengths.replaceChildren(...[...new Set([...FOCUS_LENGTHS, current])].sort((x, y) => x - y).map(m => {
+      const text = m === 60 ? "1 小时" : `${m} 分钟`;
+      return h("button", { type: "button", class: m === current ? "on" : "", "aria-pressed": String(m === current),
+        "aria-label": text, onclick: () => setFocusLength(m) },
+        h("span", { class: "len-wide" }, text), h("span", { class: "len-narrow" }, String(m)));
+    }), h("button", { type: "button", onclick: () => customFocusLength(current) }, "自定义…"));
     label.textContent = a ? (a.paused ? "已暂停" : MODE_NAMES[a.mode] + "中")
       : mode === "stopwatch" ? "正计时，最长 3 小时" : `${MODE_NAMES[mode]} ${s.settings[mode + "_minutes"]} 分钟`;
+
+    const running = !!a && !isBreak(a.mode);
+    if (!running) changing = false;
     const task = isBreak(mode) ? null : currentTask();
-    taskLine.replaceChildren(task && (task.title || task.course)
-      ? h("span", { class: "task-chip " + courseClass(task.course_key) }, h("i"), [task.course, task.title].filter(Boolean).join(" · "))
-      : isBreak(mode) ? h("span", { class: "muted" }, "离开屏幕，喝点水，活动一下。") : h("span", { class: "muted" }, "还没选择课程"));
+    const named = task && (task.title || task.course);
+    card.dataset.picker = !isBreak(mode) && (!running || changing) ? "open" : "closed";
+    card.dataset.line = isBreak(mode) || running ? "show" : "hide";
+    taskText.replaceChildren(isBreak(mode) ? h("span", { class: "muted" }, "离开屏幕，喝点水，活动一下。")
+      : named ? h("span", { class: "task-chip " + courseClass(task.course_key) }, h("i"), [task.course, task.title].filter(Boolean).join(" · "))
+      : h("span", { class: "muted" }, "没有选择课程"));
+    changeButton.hidden = !running;
+    changeButton.textContent = changing ? "收起" : "更改";
+    changeButton.setAttribute("aria-expanded", String(changing));
     if (!picker.editing()) picker.set(currentTask());
 
     const startButton = button(`开始${MODE_NAMES[mode]}`, async () => {
@@ -1859,7 +1889,7 @@ function viewDeadlines() {
        h("div", { class: "toolbar" }, seg), list);
   load(list, async () => {
     const events = await api("/deadlines?days=" + deadlineDays);
-    if (!events.length) return empty(`接下来 ${deadlineDays} 天没有待办的截止日期 🎉`);
+    if (!events.length) return empty(`接下来 ${deadlineDays} 天没有待办的截止日期。`);
     const names = await titlesByMoodleName();
     const groups = new Map();
     for (const event of events.slice().sort((a, b) => new Date(a.due) - new Date(b.due))) {
@@ -2228,7 +2258,7 @@ async function exerciseList(courseId) {
     summary.textContent = `已勾 ${pool.filter(ex => ex.checked).length} / ${pool.length}`;
     list.replaceChildren();
     if (!shown.length) {
-      append(list, [empty(exerciseView.filter === "open" && pool.length ? "这里的都勾完了 🎉" : "这里没有练习。")]);
+      append(list, [empty(exerciseView.filter === "open" && pool.length ? "这里的都勾完了。" : "这里没有练习。")]);
       return;
     }
     const onChange = () => { summary.textContent = `已勾 ${pool.filter(e => e.checked).length} / ${pool.length}`; };
@@ -2552,7 +2582,7 @@ function boardDate(item, withCourse) {
       BOARD_KINDS[item.kind] ? chip(BOARD_KINDS[item.kind]) : null,
       (item.conflict || []).length > 1 ? chip("来源日期不一致", "warn") : null,
       vague ? h("span", { class: "muted small" }, " " + item.raw_due.replace(/^\s*\d{4}-\d{2}-\d{2}\s*(?:那周)?\s*/, "")) : null),
-    h("span", { class: "left" }, finished ? "✓ 已完成" : boardItemLeft(item)),
+    h("span", { class: "left" }, finished ? "已完成" : boardItemLeft(item)),
     item.details ? h("details", { class: "board-note" }, h("summary", null, "说明"), h("p", null, item.details)) : null);
 }
 
@@ -2600,7 +2630,7 @@ function boardCourse(course, filter, redraw) {
 
 function boardRow(row, filter, changed) {
   const toggle = h("button", { type: "button", class: "mark" + (row.done ? " on" : ""), "aria-pressed": String(row.done),
-    title: row.done ? "已做完；点一下改回没做" : "做完了就点一下" }, row.done ? "✓ 做完" : "没做");
+    title: row.done ? "已做完；点一下改回没做" : "做完了就点一下" }, row.done ? "做完" : "没做");
   toggle.addEventListener("click", async () => {
     toggle.disabled = true;
     try {
@@ -2681,8 +2711,14 @@ function route() {
   const [page, arg, sub] = parts;
   document.querySelectorAll(".sidebar a").forEach(a => {
     const nav = a.dataset.nav;
-    a.classList.toggle("active", nav === (page === "course" ? "courses" : page === "history" ? "plan" : page || "board"));
+    const on = nav === (page === "course" ? "courses" : page === "history" ? "plan" : page || "board");
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    // On a phone the rail is a sideways strip: bring the current page's item into view.
+    const strip = a.parentElement;
+    if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = a.offsetLeft - (strip.clientWidth - a.offsetWidth) / 2;
   });
+  updateTopbar();
   $("#reader").hidden = true;
   timer.render = timer.tickView = null;
   if (page !== "focus") toggleZen(false);
@@ -2707,4 +2743,5 @@ function route() {
 }
 
 window.addEventListener("hashchange", route);
+setInterval(updateTopbar, 60000);
 route();
