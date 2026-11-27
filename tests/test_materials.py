@@ -71,6 +71,38 @@ class MaterialsTest(unittest.TestCase):
         materials.ingest(self.root, self.report, self.dest, "moodle", "IMG0001")
         self.assertEqual(materials.resolve(self.root, key)["path"], str(old))
 
+    def current(self):
+        data = json.loads((self.root / materials.INDEX).read_text(encoding="utf-8"))
+        return sorted((i["sha256"], i["path"]) for i in data["items"].values() if i["current"])
+
+    def test_trashed_old_version_and_online_removal_stop_being_current(self):
+        # Codex review 2026-11-27: after the old version went to the recycle bin the index kept
+        # both versions current at the same path, and the board showed the old one.
+        key = self.ingest()
+        self.path.write_bytes(b"revised pdf")   # updated in place; the _old copy is already trashed
+        new_sha = materials.digest(self.path)
+        self.report["artifacts"][0].update(sha256=new_sha, size=self.path.stat().st_size, history=[])
+        materials.ingest(self.root, self.report, self.dest, "moodle", "IMG0001")
+        self.assertEqual(self.current(), [(new_sha, str(self.path))])
+        data = json.loads((self.root / materials.INDEX).read_text(encoding="utf-8"))
+        self.assertEqual(data["items"][key]["status"], "skipped")
+        # Removed online and moved to the recycle bin: no longer current.
+        self.path.unlink()
+        materials.ingest(self.root, dict(self.report, artifacts=[]), self.dest, "moodle", "IMG0001")
+        self.assertEqual(self.current(), [])
+
+    def test_a_file_the_user_edited_stays_current(self):
+        self.ingest()
+        self.path.write_bytes(b"my notes on the slides")   # sync stops listing it as an artifact
+        materials.ingest(self.root, dict(self.report, artifacts=[]), self.dest, "moodle", "IMG0001")
+        self.assertEqual(self.current(), [(self.sha, str(self.path))])
+
+    def test_other_courses_are_left_alone(self):
+        self.ingest()
+        self.path.unlink()
+        materials.ingest(self.root, dict(self.report, course_id=18, artifacts=[]), self.dest, "moodle", "IMG0002")
+        self.assertEqual(len(self.current()), 1)
+
     def test_modified_file_not_used_and_preview_does_not_write(self):
         preview = dict(self.report, dry_run=True)
         with self.assertRaises(materials.MaterialError):

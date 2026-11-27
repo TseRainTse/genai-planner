@@ -13,7 +13,8 @@ source and then ingested, or dismissed as not an assessment. Dismissals are its 
                                                                    "date", "week_of", "text"}}}
 
 A candidate is one (course, day) — or (course, week) for "week of …" — so one dismissal covers
-every sentence naming it. Student posts on Artemis are ignored; Moodle snapshots are the course
+every sentence naming it. A day counts as recorded only for a matching kind (`COVERED_BY`): an
+assignment due that day does not hide an exam announced for it. Student posts on Artemis are ignored; Moodle snapshots are the course
 page and the announcement forums, which only staff write.
 """
 
@@ -39,11 +40,22 @@ MAX_SNIPPETS = 3
 STAFF_ROLES = ("INSTRUCTOR", "TUTOR", "EDITOR")
 _lock = threading.Lock()
 
-KEYWORDS = re.compile(
-    r"short\s*-?\s*tests?|bonus\s*-?\s*tests?|kurztests?|zwischentests?|probeklausur|klausur|prüfung|\bexams?\b"
-    r"|midterm|mid-term|endterm|end-term|retake|wiederholungs|supervised\s+exercise|presentations?|präsentation"
-    r"|\bquiz(?:zes)?\b|\btests?\b|assignment\s*\d|registration|anmeldung|abmeldung|deadline|\bdue\b|abgabe",
-    re.I)
+# What a lead is about, and which kinds of check-record items already cover it: an assignment
+# due that day does not cover an exam announced for the same day.
+CATEGORIES = {
+    "assessment": re.compile(
+        r"short\s*-?\s*tests?|bonus\s*-?\s*tests?|kurztests?|zwischentests?|probeklausur|klausur|prüfung|\bexams?\b"
+        r"|midterm|mid-term|endterm|end-term|retake|wiederholungs|supervised\s+exercise|presentations?|präsentation"
+        r"|\bquiz(?:zes)?\b|\btests?\b", re.I),
+    "registration": re.compile(r"registration|anmeldung|abmeldung", re.I),
+    "deadline": re.compile(r"assignment\s*\d|deadline|\bdue\b|abgabe", re.I),
+}
+COVERED_BY = {
+    "assessment": {"exam", "quiz", "project"},
+    "registration": {"registration", "withdrawal"},
+    "deadline": {"assignment", "quiz", "project", "registration", "withdrawal", "notice"},
+}
+KEYWORDS = re.compile("|".join(p.pattern for p in CATEGORIES.values()), re.I)
 # "week of 07.12.2026", "weeks of 18.01.2027 and …", "KW 50", "Woche vom 7.12." — not "last week of the lecture period".
 WEEK = re.compile(r"\bweeks?\s+(?:of|starting(?:\s+on)?)\s+(?:\w+,?\s+)?\d|\bKW\s?\d|\bWoche\s+(?:vom|ab)\s+\d", re.I)
 LIST_ITEM = re.compile(r"^(?:[-*•]|\d{1,2}[.)])\s")
@@ -135,10 +147,16 @@ def leads(text: str, today: date, *, title: str = "") -> list[dict]:
             continue
         week = bool(WEEK.search(line))
         snippet = line if KEYWORDS.search(line) or not intro else f"{intro} … {line}"
+        kinds = categories(line) or categories(context)
         for day in days:
             start = day - timedelta(days=day.weekday()) if week else day
-            found.append({"date": start, "week_of": week, "text": snippet[:300]})
+            found.append({"date": start, "week_of": week, "text": snippet[:300], "kinds": kinds})
     return found
+
+
+def categories(text: str) -> list[str]:
+    """The lead categories (assessment / registration / deadline) a text names (pure)."""
+    return [name for name, pattern in CATEGORIES.items() if pattern.search(text)]
 
 
 # ---------------------------------------------------------------- snapshots and the check record
@@ -181,20 +199,28 @@ def _texts(run: Path):
 
 
 def _recorded(grouped: dict) -> dict:
-    """course_key → set of days the check record already covers (exact, day-only or whole weeks)."""
+    """course_key → {day: kinds of the items on it} the check record has (exact, day-only or whole weeks)."""
     import course_board
     days = {}
     for item in grouped.values():
-        key = item.get("course_key")
-        covered = days.setdefault(key, set())
+        covered = days.setdefault(item.get("course_key"), {})
+        span = set()
         due = course_board._parse(item.get("due_at"))
         if due:
-            covered.add(planner.berlin_now(due).date())
+            span.add(planner.berlin_now(due).date())
         start = course_board._date_only(item.get("raw_due"))
         if start:
             week = bool(course_board.WEEK_OF.match(item["raw_due"]))
-            covered.update(start + timedelta(days=n) for n in range(7 if week else 1))
+            span.update(start + timedelta(days=n) for n in range(7 if week else 1))
+        for day in span:
+            covered.setdefault(day, set()).add(item.get("kind"))
     return days
+
+
+def _covered(lead_kinds, span, recorded) -> bool:
+    """Covered when a day of the lead has an item of a kind matching one of the lead's categories."""
+    wanted = set().union(*(COVERED_BY[k] for k in lead_kinds))
+    return any(recorded.get(day, set()) & wanted for day in span)
 
 
 def _id(key, day, week):
@@ -234,7 +260,7 @@ def audit(root, *, grouped=None, now=None, run=None) -> dict:
             if last < today or day > today + timedelta(days=WINDOW_DAYS):
                 continue
             span = {day + timedelta(days=n) for n in range(7 if week else 1)}
-            if span & covered.get(key, set()):
+            if _covered(lead["kinds"], span, covered.get(key, {})):
                 continue
             ident = _id(key, day, week)
             if ident in dismissed:

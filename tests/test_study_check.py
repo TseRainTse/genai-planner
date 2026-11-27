@@ -189,6 +189,37 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(by_source['moodle:pages-1']['ok'])
 
 
+    def test_failed_course_list_keeps_the_last_moodle_deadlines(self):
+        # Codex review 2026-11-27: without the course list every calendar event was dropped and
+        # an empty snapshot replaced the last good one.
+        from types import SimpleNamespace
+        entry = SimpleNamespace(completed=False, folder='INHN0002 Pretend', moodle_id=1,
+                                artemis_id=None, moodle_dest=str(self.root/'Official'), artemis_dest=None)
+        event = {'name': '虚构作业', 'course': 'Pretend', 'type': 'assign', 'due': '2026-12-01T12:00:00+01:00',
+                 'url': 'https://www.moodle.tum.de/mod/assign/view.php?id=5'}
+        functions = {'list_courses': lambda **kw: [{'id': 1, 'name': 'Pretend'}],
+                     'upcoming_deadlines': lambda **kw: [event], 'assignments': lambda **kw: [],
+                     'list_activities': lambda **kw: [], 'read_page': lambda **kw: {'title': 'P', 'text': '', 'links': []}}
+        owner = SimpleNamespace(tool_functions=lambda: functions, _secrets=lambda: set())
+        with patch('course_map.load_course_map', return_value=[entry]):
+            check.collect(self.root, owner=owner)
+            functions['list_courses'] = lambda **kw: {'error': '暂时无法登录。'}
+            result = check.collect(self.root, owner=owner)
+        source = next(s for s in result['sources'] if s['source'] == 'moodle:deadlines')
+        self.assertFalse(source['ok'])
+        self.assertIn('虚构作业', [i['title'] for i in check.view(self.root)['items']])
+
+    def test_alert_of_an_item_gone_from_its_source_is_withdrawn(self):
+        result = self.apply(items=[dict(item(), due_at='2026-11-01T20:00:00+01:00')])
+        self.assertEqual(len(result['alerts']), 1)
+        result = self.apply(items=[], now='2026-11-02T09:00:00+01:00')
+        self.assertEqual((result['items'], result['alerts']), ([], []))
+
+    def test_alert_stays_while_the_source_fails(self):
+        self.apply()
+        result = self.apply(ok=False, error='暂时无法登录。', now='2026-11-02T09:00:00+01:00')
+        self.assertIn('new', [a['type'] for a in result['alerts']])
+
     def forum_owner(self, posts):
         from types import SimpleNamespace
         entry = SimpleNamespace(completed=False, folder='INHN0002 Pretend', moodle_id=None,

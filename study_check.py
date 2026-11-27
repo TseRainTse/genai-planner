@@ -218,6 +218,10 @@ def update(root, reports, *, now=None):
                      current.get('due_at') and current['due_at'] < checked)):
                 if current['kind'] != 'grade':
                     data['outbox'].pop(event_id)
+            elif prior_item and current is None and prior_item.get('kind') != 'grade':
+                # Gone from every source: failed sources keep their last items, so this only
+                # happens when a successful snapshot no longer lists it (expired, withdrawn).
+                data['outbox'].pop(event_id)
             elif event['type'] == 'source_failed' and data['sources'].get(event['source'], {}).get('ok') is True:
                 data['outbox'].pop(event_id)
         data['checked_at'] = checked
@@ -342,14 +346,6 @@ def collect(root, map_path=None, *, sync=False, owner=None):
     entries = [e for e in load_course_map(map_path or DEFAULT_MAP) if not e.completed]
     run = Path(root) / '检查' / planner.berlin_now().strftime('%Y-%m-%d_%H%M%S_%f')
     reports, receipts, pages = [], [], []
-    names = tools['list_courses'](which='all')
-    name_to_entry = {}
-    if isinstance(names, list):
-        for course in names:
-            for entry in entries:
-                if str(course.get('id')) == str(entry.moodle_id):
-                    name_to_entry[course.get('name')] = entry
-
     def call(name, **kwargs):
         value = tools[name](**kwargs)
         if isinstance(value, dict) and 'error' in value:
@@ -357,6 +353,16 @@ def collect(root, map_path=None, *, sync=False, owner=None):
         return _sanitize(value, owner)
 
     try:
+        # Calendar events carry only the course name: without the course list every event
+        # would be dropped and an empty snapshot would replace the last good one.
+        names = call('list_courses', which='all')
+        if not isinstance(names, list):
+            raise ValueError('课程列表格式无效。')
+        name_to_entry = {}
+        for course in names:
+            for entry in entries:
+                if str(course.get('id')) == str(entry.moodle_id):
+                    name_to_entry[course.get('name')] = entry
         deadlines = call('upcoming_deadlines', days=21)
         planner._write_json(run / 'deadlines.json', deadlines)
         items = []

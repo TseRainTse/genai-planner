@@ -202,6 +202,41 @@ class BoardTest(unittest.TestCase):
         self.assertIn("Bonus Test 3", [u["title"] for u in result["upcoming"]])  # 10 days ahead
         self.assertNotIn("Short Test 2", [u["title"] for u in result["upcoming"]])
 
+    def test_two_assessments_on_one_day_are_both_shown(self):
+        # Codex review 2026-11-27: an oral exam with a time hid the written exam of that day.
+        path = self.planner / "检查记录.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows = [
+            dict(self.event("IMG0001", "Oral exam", "exam", "https://campus.tum.de/tumonline/", "2031-02-17T13:00:00+01:00"),
+                 merge_key="oral"),
+            dict(self.event("IMG0001", "Written exam", "exam", "https://www.moodle.tum.de/mod/forum/discuss.php?d=9", None),
+                 raw_due="2031-02-17（时刻未公布）", merge_key="written"),
+        ]
+        data["sources"]["moodle:tests-900001"] = {"items": rows, "ok": True, "checked_at": stamp(0),
+                                                  "last_success": stamp(0), "error": None}
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        titles = [d["title"] for d in self.course(self.build(), "IMG0001")["dates"]]
+        self.assertIn("Oral exam", titles)
+        self.assertIn("Written exam", titles)
+
+    def test_an_old_version_still_marked_current_does_not_hide_the_new_one(self):
+        folder = self.tmp / "Stale"
+        folder.mkdir()
+        slide = folder / "chapter 5.pdf"
+        slide.write_bytes(b"revised chapter")
+        item = {"current": True, "path": str(slide), "course_key": "IMG0001"}
+        index = {"version": 1, "items": {"old": dict(item, size=3), "new": dict(item, size=slide.stat().st_size)}}
+        (folder / board.MATERIALS_FILE).write_text(json.dumps(index), encoding="utf-8")
+        kept = board._materials(folder, [])
+        self.assertEqual([i["size"] for i in kept], [slide.stat().st_size])
+
+    def test_title_marks_tell_assessments_apart(self):
+        marks = lambda t: board._title_marks({"title": t, "course_key": "INHN0014", "course": "数学分析"})
+        self.assertTrue(board._same_event(marks("数学分析期末考试日期"), marks("INHN0014期末考试")))
+        self.assertTrue(board._same_event(marks("Short Test 1"), marks("离散结构Short Test1")))
+        self.assertFalse(board._same_event(marks("笔试"), marks("口试")))
+        self.assertFalse(board._same_event(marks("Exam"), marks("Oral exam")))  # nothing to compare: keep both
+
     def test_artemis_exercises_come_from_the_check_record_with_the_users_ticks(self):
         rows = [r for r in self.course(self.build(), "IMG0001")["exercises"] if r["kind"] == "artemis"]
         self.assertEqual([(r["id"], r["label"], r["done"]) for r in rows],

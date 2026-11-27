@@ -196,17 +196,26 @@ def _materials(root, warnings) -> list[dict]:
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("items"), dict):
         warnings.append("材料索引的格式不认识，课件和习题先不显示。")
         return []
-    seen, result = set(), []
+    by_place = {}
     for item in data["items"].values():
         if (not isinstance(item, dict) or not item.get("current") or not isinstance(item.get("path"), str)
                 or not isinstance(item.get("course_key"), str)):
             continue
         place = os.path.normcase(item["path"])
-        if place in seen:  # one file shared by two sources (Entrepreneurship readings)
-            continue
-        seen.add(place)
-        result.append(item)
-    return result
+        kept = by_place.get(place)
+        # One file shared by two sources (Entrepreneurship readings) is listed once. An index written
+        # before 2026-11-27 can also hold an old version still marked current at the new version's
+        # path: keep the one whose size matches the file on disk.
+        if kept is None or (not _size_matches(kept) and _size_matches(item)):
+            by_place[place] = item
+    return list(by_place.values())
+
+
+def _size_matches(item) -> bool:
+    try:
+        return os.path.getsize(item["path"]) == item.get("size")
+    except OSError:
+        return False
 
 
 def _checks(root, warnings) -> tuple[dict, dict]:
@@ -311,6 +320,30 @@ def _date_view(item, names, ticks) -> dict:
     return view
 
 
+# Words that say nothing about *which* assessment a title means.
+_GENERIC_TITLE = re.compile(
+    r"\b(?:exams?|tests?|klausur|prüfung|date|datum|termin|time|zeit|the|of|on|and|und|der|die|das|am)\b"
+    r"|考试|日期|时间|时刻|具体|待定|公布|正式|课程|已确认", re.I)
+
+
+def _title_marks(view) -> set:
+    """What tells one assessment's title from another's: Latin words and digits, and single CJK
+    characters, without the course code, the course name and generic words (pure)."""
+    text = view.get("title") or ""
+    for name in (view.get("course_key"), view.get("course")):
+        if name:
+            text = text.replace(name, " ")
+    text = re.sub(r"\b[A-Z]{2,}\d{3,}\b", " ", text)
+    text = _GENERIC_TITLE.sub(" ", text.lower())
+    return set(re.findall(r"[a-zäöüß]+|\d+", text)) | set(re.findall(r"[一-鿿]", text))
+
+
+def _same_event(day_only: set, exact: set) -> bool:
+    """Titles name the same thing when one's marks contain the other's, and that one has any."""
+    small, large = sorted((day_only, exact), key=len)
+    return bool(small) and small <= large
+
+
 def build(root, map_path=course_map.DEFAULT_MAP, *, now=None) -> dict:
     """The whole board (read only)."""
     root, now = Path(root), _now(now)
@@ -390,10 +423,16 @@ def build(root, map_path=course_map.DEFAULT_MAP, *, now=None) -> dict:
         dates_by_course.setdefault(item.get("course_key"), []).append(view)
     # A day-only note of something another source already gives with its exact time (same course,
     # kind and Berlin day, e.g. the final exam from the forum and from TUMonline) is shown once.
+    # Only when the titles name the same thing: an oral exam with a time must not hide a written
+    # exam the same day whose time is not known yet.
     for views in dates_by_course.values():
-        exact = {(v["kind"], planner.berlin_now(_parse(v["due_at"])).date().isoformat()) for v in views if v.get("due_at")}
-        views[:] = [v for v in views if not (v.get("date_only") and not v.get("week_of")
-                                             and (v["kind"], v["date_only"]) in exact)]
+        exact = {}
+        for v in views:
+            if v.get("due_at"):
+                day = planner.berlin_now(_parse(v["due_at"])).date().isoformat()
+                exact.setdefault((v["kind"], day), []).append(_title_marks(v))
+        views[:] = [v for v in views if not (v.get("date_only") and not v.get("week_of") and any(
+            _same_event(_title_marks(v), other) for other in exact.get((v["kind"], v["date_only"]), [])))]
     for key, views in dates_by_course.items():
         if not (key in courses and courses[key]["completed"]):
             upcoming += [v for v in views if v["soon"]]

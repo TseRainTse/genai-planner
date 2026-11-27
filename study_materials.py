@@ -194,6 +194,21 @@ def ingest(root, report, dest_dir, source, course_key):
             if not item["current"] and old["status"] in ("pending", "summarized"):
                 old.update(status="skipped", skip_reason="已有更新版本，改用新版学习；历史版本仍可追溯。")
             data["items"][item["id"]] = old
+        # Versions the report no longer lists as current: replaced by a newer version of the same
+        # file, or gone from disk (moved to the recycle bin after an update or online removal).
+        # A file still on disk but edited by the user stays current, so the board keeps listing it.
+        reported = {i["identity"] for i in accepted}
+        current_ids = {i["id"] for i in accepted if i["current"]}
+        course_ids = {i["course_id"] for i in accepted} | (
+            {report["course_id"]} if type(report.get("course_id")) is int else set())
+        for key, old in data["items"].items():
+            if (not old.get("current") or key in current_ids or old.get("source") != source
+                    or old.get("course_id") not in course_ids):
+                continue
+            if old.get("identity") in reported or not Path(old.get("path", "")).is_file():
+                old["current"] = False
+                if old.get("status") in ("pending", "summarized"):
+                    old.update(status="skipped", skip_reason="已有更新版本或文件已不在，改用当前版本；历史记录仍可追溯。")
         source_key = f"{source}:{report.get('course_id')}"
         errors = report.get("errors") or []
         data.setdefault("sources", {})[source_key] = {

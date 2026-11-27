@@ -97,9 +97,9 @@ class AuditTest(unittest.TestCase):
             {"course_key": "IMG0001", "course_id": 901, "source": "artemis", "paths": [str(posts)]},
         ]}), encoding="utf-8")
         self.grouped = {
-            "a": {"course_key": "IMG0001", "due_at": "2031-01-14T17:30:00+00:00", "raw_due": None},
-            "b": {"course_key": "IMG0001", "due_at": None, "raw_due": "2030-12-09 那周（具体哪天待定）"},
-            "c": {"course_key": "IMG0002", "due_at": "2031-01-28T17:30:00+00:00", "raw_due": None},  # other course
+            "a": {"course_key": "IMG0001", "kind": "exam", "due_at": "2031-01-14T17:30:00+00:00", "raw_due": None},
+            "b": {"course_key": "IMG0001", "kind": "project", "due_at": None, "raw_due": "2030-12-09 那周（具体哪天待定）"},
+            "c": {"course_key": "IMG0002", "kind": "exam", "due_at": "2031-01-28T17:30:00+00:00", "raw_due": None},  # other course
         }
 
     def check(self, **kwargs):
@@ -114,6 +114,24 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(artemis["url"], "https://artemis.tum.de/courses/901/communication?postId=1")
         page = result["candidates"][1]["sources"][0]
         self.assertEqual(page["url"], "https://www.moodle.tum.de/course/view.php?id=900001")
+
+    def test_an_item_of_another_kind_on_that_day_does_not_cover_an_exam(self):
+        # Codex review 2026-11-27: an assignment due on the day of a newly announced exam, or
+        # anywhere in an announced exam week, used to hide the lead.
+        self.grouped["a"]["kind"] = "assignment"
+        self.grouped["b"]["kind"] = "assignment"
+        found = [(c["date"], c["week_of"]) for c in self.check()["candidates"]]
+        self.assertIn(("2031-01-14", False), found)
+        self.assertIn(("2030-12-09", True), found)
+        self.grouped["a"]["kind"] = "quiz"   # a quiz record does cover a test lead
+        self.assertNotIn(("2031-01-14", False), [(c["date"], c["week_of"]) for c in self.check()["candidates"]])
+
+    def test_lead_categories(self):
+        self.assertEqual(audit.categories("Exam registration deadline: 15.01."), ["assessment", "registration", "deadline"])
+        self.assertEqual(audit.categories("Assignment 2 due on 3.12."), ["deadline"])
+        today = audit.date(2030, 11, 21)
+        intro = "The dates for these tests are as follows:\n- 12.01.2031\n"
+        self.assertEqual(audit.leads(intro, today)[0]["kinds"], ["assessment"])
 
     def test_dismissals_hide_a_date_and_are_checked(self):
         first = self.check()["candidates"]
