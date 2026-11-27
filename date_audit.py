@@ -43,15 +43,18 @@ _lock = threading.Lock()
 # What a lead is about, and which kinds of check-record items already cover it: an assignment
 # due that day does not cover an exam announced for the same day.
 CATEGORIES = {
-    "assessment": re.compile(
+    "exam": re.compile(
         r"short\s*-?\s*tests?|bonus\s*-?\s*tests?|kurztests?|zwischentests?|probeklausur|klausur|prüfung|\bexams?\b"
-        r"|midterm|mid-term|endterm|end-term|retake|wiederholungs|supervised\s+exercise|presentations?|präsentation"
-        r"|\bquiz(?:zes)?\b|\btests?\b", re.I),
+        r"|midterm|mid-term|endterm|end-term|retake|wiederholungs|supervised\s+exercise|\btests?\b", re.I),
+    "presentation": re.compile(r"presentations?|präsentation", re.I),
+    "quiz": re.compile(r"\bquiz(?:zes)?\b", re.I),
     "registration": re.compile(r"registration|anmeldung|abmeldung", re.I),
     "deadline": re.compile(r"assignment\s*\d|deadline|\bdue\b|abgabe", re.I),
 }
 COVERED_BY = {
-    "assessment": {"exam", "quiz", "project"},
+    "exam": {"exam"},                    # short/bonus tests and supervised exercises are recorded as exams
+    "presentation": {"project", "exam"},
+    "quiz": {"quiz", "exam"},
     "registration": {"registration", "withdrawal"},
     "deadline": {"assignment", "quiz", "project", "registration", "withdrawal", "notice"},
 }
@@ -155,8 +158,10 @@ def leads(text: str, today: date, *, title: str = "") -> list[dict]:
 
 
 def categories(text: str) -> list[str]:
-    """The lead categories (assessment / registration / deadline) a text names (pure)."""
-    return [name for name, pattern in CATEGORIES.items() if pattern.search(text)]
+    """The lead categories a text names (pure). With a registration, "deadline" says when, not
+    what: an assignment due that day must not cover "Exam registration deadline"."""
+    found = [name for name, pattern in CATEGORIES.items() if pattern.search(text)]
+    return [n for n in found if n != "deadline"] if "registration" in found else found
 
 
 # ---------------------------------------------------------------- snapshots and the check record

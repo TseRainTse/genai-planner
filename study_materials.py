@@ -151,6 +151,18 @@ def _available(item):
         return False
 
 
+# Skips made by ingest itself (not by the reader), undone when that version is current again.
+AUTO_SKIP_REASONS = (
+    "初始化时发现的历史版本，保留用于历史计划引用。",
+    "已有更新版本，改用新版学习；历史版本仍可追溯。",
+    "已有更新版本或文件已不在，改用当前版本；历史记录仍可追溯。",
+)
+
+
+def _auto_skip(item, reason):
+    item.update(status_before_skip=item["status"], status="skipped", skip_reason=reason)
+
+
 def ingest(root, report, dest_dir, source, course_key):
     """Import *all* valid artifacts, including unchanged files; never consume them."""
     if source not in ("moodle", "artemis") or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", course_key or ""):
@@ -192,7 +204,11 @@ def ingest(root, report, dest_dir, source, course_key):
                     old["skip_reason"] = "初始化时发现的历史版本，保留用于历史计划引用。"
             old.update(item, last_seen=_stamp())
             if not item["current"] and old["status"] in ("pending", "summarized"):
-                old.update(status="skipped", skip_reason="已有更新版本，改用新版学习；历史版本仍可追溯。")
+                _auto_skip(old, "已有更新版本，改用新版学习；历史版本仍可追溯。")
+            elif item["current"] and old["status"] == "skipped" and old.get("skip_reason") in AUTO_SKIP_REASONS:
+                # Current again, e.g. the teacher put version A back after B: back to how it was.
+                old["status"] = old.pop("status_before_skip", "pending")
+                old.pop("skip_reason", None)
             data["items"][item["id"]] = old
         # Versions the report no longer lists as current: replaced by a newer version of the same
         # file, or gone from disk (moved to the recycle bin after an update or online removal).
@@ -208,7 +224,7 @@ def ingest(root, report, dest_dir, source, course_key):
             if old.get("identity") in reported or not Path(old.get("path", "")).is_file():
                 old["current"] = False
                 if old.get("status") in ("pending", "summarized"):
-                    old.update(status="skipped", skip_reason="已有更新版本或文件已不在，改用当前版本；历史记录仍可追溯。")
+                    _auto_skip(old, "已有更新版本或文件已不在，改用当前版本；历史记录仍可追溯。")
         source_key = f"{source}:{report.get('course_id')}"
         errors = report.get("errors") or []
         data.setdefault("sources", {})[source_key] = {

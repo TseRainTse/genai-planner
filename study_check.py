@@ -365,6 +365,12 @@ def collect(root, map_path=None, *, sync=False, owner=None):
                     name_to_entry[course.get('name')] = entry
         deadlines = call('upcoming_deadlines', days=21)
         planner._write_json(run / 'deadlines.json', deadlines)
+        # Events but none of their courses in the list: the list came back empty or incomplete.
+        # (One stray course, e.g. a hidden one, is tolerated; listed courses outside the map
+        # are simply not tracked.)
+        listed = {course.get('name') for course in names}
+        if deadlines and not any(d.get('course') in listed for d in deadlines):
+            raise ValueError('课程列表不完整。')
         items = []
         for d in deadlines:
             entry = name_to_entry.get(d.get('course'))

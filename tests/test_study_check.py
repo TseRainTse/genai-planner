@@ -203,11 +203,19 @@ class CheckTests(unittest.TestCase):
         owner = SimpleNamespace(tool_functions=lambda: functions, _secrets=lambda: set())
         with patch('course_map.load_course_map', return_value=[entry]):
             check.collect(self.root, owner=owner)
-            functions['list_courses'] = lambda **kw: {'error': '暂时无法登录。'}
+            for broken in ({'error': '暂时无法登录。'}, [], [{'id': 7, 'name': 'Another course'}], {'not': 'a list'}):
+                functions['list_courses'] = lambda broken=broken, **kw: broken
+                result = check.collect(self.root, owner=owner)
+                source = next(s for s in result['sources'] if s['source'] == 'moodle:deadlines')
+                self.assertFalse(source['ok'], broken)
+                self.assertIn('虚构作业', [i['title'] for i in check.view(self.root)['items']])
+            # A listed course outside the course map is simply not tracked.
+            functions['list_courses'] = lambda **kw: [{'id': 1, 'name': 'Pretend'}, {'id': 7, 'name': 'Other'}]
+            functions['upcoming_deadlines'] = lambda **kw: [event, dict(event, course='Other', name='别的课')]
             result = check.collect(self.root, owner=owner)
         source = next(s for s in result['sources'] if s['source'] == 'moodle:deadlines')
-        self.assertFalse(source['ok'])
-        self.assertIn('虚构作业', [i['title'] for i in check.view(self.root)['items']])
+        self.assertTrue(source['ok'])
+        self.assertNotIn('别的课', [i['title'] for i in check.view(self.root)['items']])
 
     def test_alert_of_an_item_gone_from_its_source_is_withdrawn(self):
         result = self.apply(items=[dict(item(), due_at='2026-11-01T20:00:00+01:00')])

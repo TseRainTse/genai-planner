@@ -443,7 +443,7 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
       课程标题也有合计；筛选多了「不会或模糊」。2026-11-21 从材料索引已有摘要整理了 33 讲、108 个知识点（平均每讲约 3 个），
       剩下 9 讲是还没读过的课件，留给每晚任务（规则写在每晚说明第 3 节）。
     - 文件不能从网页直接打开（`/api/open-folder` 只开文件夹），每行有「打开文件夹」；经 Tailscale 远程访问时不显示这个按钮。
-    - 日期：有 `due_at` 的按时刻；没有 `due_at` 但 `raw_due` 以 `YYYY-MM-DD` 开头的显示为「时间待定」并按那天排序（`YYYY-MM-DD 那周` 显示为「12/14 那周」，那周结束前一直列出）；完全没有日期、未完成的 exam/registration/withdrawal/project 显示为「日期未定」排在最后；同一门课同类同一天已有精确时刻、且标题说的是同一件事（去掉课程代号、课程名和 exam/考试/日期 等泛词后，一方的词或汉字包含另一方的）时，只有日期的那条不再重复显示；同一天的口试和笔试两条都显示（2026-11-27 修）。**清单只显示检查记录里的日期**：2026-11-21 发现离散结构 1/12、1/26 短测和数学分析 12/10、1/14、1/28 加分测验只写在课程主页和考核汇总里、从没 ingest，已补录（来源 `moodle:shorttests-121036`、`moodle:bonustests-121121`、`artemis:shorttests-626`）；同日又补录生成式 AI 现场作业 2/3、期中/期末展示（`moodle:assessments-121084`）和编程基础监督练习 2（`artemis:assessments-585`）。每晚/日间说明里已要求远期测验日期、按周公布的考核和「一共几次」的每一次都要 ingest。
+    - 日期：有 `due_at` 的按时刻；没有 `due_at` 但 `raw_due` 以 `YYYY-MM-DD` 开头的显示为「时间待定」并按那天排序（`YYYY-MM-DD 那周` 显示为「12/14 那周」，那周结束前一直列出）；完全没有日期、未完成的 exam/registration/withdrawal/project 显示为「日期未定」排在最后；同一门课同类同一天已有精确时刻、且标题说的是同一件事（去掉括号里的备注、课程代号、课程名和 exam/考试/日期 等泛词后，剩下的词和汉字完全相同；`Final exam` 和 `Final exam resit` 不算）时，只有日期的那条不再重复显示；同一天的口试和笔试两条都显示（2026-11-27 修）。**清单只显示检查记录里的日期**：2026-11-21 发现离散结构 1/12、1/26 短测和数学分析 12/10、1/14、1/28 加分测验只写在课程主页和考核汇总里、从没 ingest，已补录（来源 `moodle:shorttests-121036`、`moodle:bonustests-121121`、`artemis:shorttests-626`）；同日又补录生成式 AI 现场作业 2/3、期中/期末展示（`moodle:assessments-121084`）和编程基础监督练习 2（`artemis:assessments-585`）。每晚/日间说明里已要求远期测验日期、按周公布的考核和「一共几次」的每一次都要 ingest。
     - 界面：最上面「近 14 天」所有课的截止/测验/报名；每门课一个可折叠块（展开状态和筛选「没做完/本周新增/全部」存在 localStorage），
       块标题有「课件 x/y · 习题 x/y」「新 n」和下一项日期。2026-11-21 用虚构数据（`tests/preview_offline.py`，含 `board_demo`）检查了浅/深色、
       手机宽度和打勾，用真实数据只读看过一遍（8 门课）。
@@ -456,7 +456,7 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
     - 一行里有日期（`12.01.2027`、`January 14th`、`23rd of November`、`5. Dezember`、`2027-01-12`，没写年份的取离今天最近的年份），
       并且这一行、帖子标题或列表的引导句（如 "The dates for these tests are as follows:"）里有考核类词语（short test、bonus test、
       exam、Klausur、presentation、quiz、test、assignment 2、registration、deadline…）就算一条线索。"week of 07.12.2026" 记为那一周。
-      只看今天到 100 天以内。线索按词语分三类：考核（exam、test、presentation…）、报名（registration、Anmeldung…）、截止（deadline、due、Abgabe、assignment N）；同一门课同一天（或同一周）在检查记录里有**对应类型**的事项（考核 ← exam/quiz/project，报名 ← registration/withdrawal，截止 ← assignment/quiz/project/registration/withdrawal/notice）才算已录入，同一天只有作业截止不会盖掉考试（2026-11-27 修）。
+      只看今天到 100 天以内。线索按词语分五类：考试（exam、short/bonus test、Klausur、supervised exercise…）、展示（presentation）、测验（quiz）、报名（registration、Anmeldung…）、截止（deadline、due、Abgabe、assignment N；和报名一起出现时只算报名）；同一门课同一天（或同一周）在检查记录里有**对应类型**的事项（考试 ← exam，展示 ← project/exam，测验 ← quiz/exam，报名 ← registration/withdrawal，截止 ← assignment/quiz/project/registration/withdrawal/notice）才算已录入：同一天的作业或小测不会盖掉考试，作业也不会盖掉「Exam registration deadline」（2026-11-27 修）。
     - 每条候选是（课程，日期/周），编号是它们的哈希，多句原文合在一起（最多 3 句）。忽略记在 `漏录忽略.json`
       （`{version: 1, dismissed: {编号: {at, reason, course_key, date, week_of, text}}}`），必须写原因，只能忽略当前候选里有的编号；
       文件损坏或版本不认识时检查报错、不覆盖。

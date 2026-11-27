@@ -205,16 +205,24 @@ def _materials(root, warnings) -> list[dict]:
         kept = by_place.get(place)
         # One file shared by two sources (Entrepreneurship readings) is listed once. An index written
         # before 2026-11-27 can also hold an old version still marked current at the new version's
-        # path: keep the one whose size matches the file on disk.
-        if kept is None or (not _size_matches(kept) and _size_matches(item)):
+        # path: keep the one whose content matches the file on disk (only such collisions are hashed).
+        if kept is None:
+            by_place[place] = item
+        elif not _matches_disk(kept) and _matches_disk(item):
             by_place[place] = item
     return list(by_place.values())
 
 
-def _size_matches(item) -> bool:
+def _matches_disk(item) -> bool:
     try:
-        return os.path.getsize(item["path"]) == item.get("size")
-    except OSError:
+        if os.path.getsize(item["path"]) != item.get("size"):
+            return False
+        digest = hashlib.sha256()
+        with open(item["path"], "rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest() == item.get("sha256")
+    except (OSError, TypeError):
         return False
 
 
@@ -333,15 +341,19 @@ def _title_marks(view) -> set:
     for name in (view.get("course_key"), view.get("course")):
         if name:
             text = text.replace(name, " ")
-    text = re.sub(r"\b[A-Z]{2,}\d{3,}\b", " ", text)
+    text = re.sub(r"[（(][^）)]*[）)]", " ", text)          # notes: "（已确认12:15，C.0.50）"
+    text = re.sub(r"[A-Z]{2,}\d{3,}", " ", text)
+    # "Test1", "离散结构Short" → separate words, so generic words are found.
+    text = re.sub(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])|(?<=[一-鿿])(?=[a-zA-Z])|(?<=[a-zA-Z])(?=[一-鿿])",
+                  " ", text)
     text = _GENERIC_TITLE.sub(" ", text.lower())
     return set(re.findall(r"[a-zäöüß]+|\d+", text)) | set(re.findall(r"[一-鿿]", text))
 
 
 def _same_event(day_only: set, exact: set) -> bool:
-    """Titles name the same thing when one's marks contain the other's, and that one has any."""
-    small, large = sorted((day_only, exact), key=len)
-    return bool(small) and small <= large
+    """Titles name the same thing when what is left of them is the same, and not empty: "Final
+    exam" and "Final exam resit" are two exams."""
+    return bool(day_only) and day_only == exact
 
 
 def build(root, map_path=course_map.DEFAULT_MAP, *, now=None) -> dict:

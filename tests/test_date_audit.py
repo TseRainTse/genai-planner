@@ -123,15 +123,30 @@ class AuditTest(unittest.TestCase):
         found = [(c["date"], c["week_of"]) for c in self.check()["candidates"]]
         self.assertIn(("2031-01-14", False), found)
         self.assertIn(("2030-12-09", True), found)
-        self.grouped["a"]["kind"] = "quiz"   # a quiz record does cover a test lead
+        # Re-review 2026-11-27: a weekly quiz that day does not cover a short test or exam either.
+        self.grouped["a"]["kind"] = "quiz"
+        self.assertIn(("2031-01-14", False), [(c["date"], c["week_of"]) for c in self.check()["candidates"]])
+        self.grouped["a"]["kind"] = "exam"
         self.assertNotIn(("2031-01-14", False), [(c["date"], c["week_of"]) for c in self.check()["candidates"]])
 
     def test_lead_categories(self):
-        self.assertEqual(audit.categories("Exam registration deadline: 15.01."), ["assessment", "registration", "deadline"])
+        self.assertEqual(audit.categories("Exam registration deadline: 15.01."), ["exam", "registration"])
         self.assertEqual(audit.categories("Assignment 2 due on 3.12."), ["deadline"])
+        self.assertEqual(audit.categories("Bonus test review deadline"), ["exam", "deadline"])
+        self.assertEqual(audit.categories("Final presentations"), ["presentation"])
         today = audit.date(2030, 11, 21)
         intro = "The dates for these tests are as follows:\n- 12.01.2031\n"
-        self.assertEqual(audit.leads(intro, today)[0]["kinds"], ["assessment"])
+        self.assertEqual(audit.leads(intro, today)[0]["kinds"], ["exam"])
+
+    def test_what_covers_which_lead(self):
+        day = {date(2031, 1, 15)}
+        kinds = lambda text: audit.leads(text, audit.date(2030, 11, 21))[0]["kinds"]
+        self.assertFalse(audit._covered(kinds("Final exam: 15.01.2031"), day, {date(2031, 1, 15): {"quiz"}}))
+        self.assertFalse(audit._covered(kinds("Exam registration deadline: 15.01.2031"), day,
+                                        {date(2031, 1, 15): {"assignment"}}))
+        self.assertTrue(audit._covered(kinds("Exam registration deadline: 15.01.2031"), day,
+                                       {date(2031, 1, 15): {"registration"}}))
+        self.assertTrue(audit._covered(kinds("Assignment 3 due 15.01.2031"), day, {date(2031, 1, 15): {"assignment"}}))
 
     def test_dismissals_hide_a_date_and_are_checked(self):
         first = self.check()["candidates"]

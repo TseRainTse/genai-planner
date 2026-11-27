@@ -91,6 +91,28 @@ class MaterialsTest(unittest.TestCase):
         materials.ingest(self.root, dict(self.report, artifacts=[]), self.dest, "moodle", "IMG0001")
         self.assertEqual(self.current(), [])
 
+    def test_a_version_put_back_returns_to_the_queue(self):
+        # Re-review 2026-11-27: A → B → A left A current but still "skipped".
+        key = self.ingest()
+        art = self.report["artifacts"][0]
+        self.path.write_bytes(b"version B")
+        art.update(sha256=materials.digest(self.path), size=self.path.stat().st_size)
+        materials.ingest(self.root, self.report, self.dest, "moodle", "IMG0001")
+        self.path.write_bytes(b"a fictional pdf")
+        art.update(sha256=self.sha, size=self.path.stat().st_size)
+        materials.ingest(self.root, self.report, self.dest, "moodle", "IMG0001")
+        data = json.loads((self.root / materials.INDEX).read_text(encoding="utf-8"))
+        self.assertEqual((data["items"][key]["current"], data["items"][key]["status"]), (True, "pending"))
+        self.assertNotIn("skip_reason", data["items"][key])
+        self.assertEqual([i["id"] for i in materials.pending(self.root)["items"]], [key])
+
+    def test_a_skip_written_by_the_reader_is_kept(self):
+        key = self.ingest()
+        materials.record_summary(self.root, key, None, skip_reason="只有封面，不用学")
+        materials.ingest(self.root, self.report, self.dest, "moodle", "IMG0001")
+        data = json.loads((self.root / materials.INDEX).read_text(encoding="utf-8"))
+        self.assertEqual(data["items"][key]["status"], "skipped")
+
     def test_a_file_the_user_edited_stays_current(self):
         self.ingest()
         self.path.write_bytes(b"my notes on the slides")   # sync stops listing it as an artifact

@@ -3,6 +3,7 @@
 Everything is fictional and lives in the system temp folder; nothing talks to Moodle or Artemis.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -224,16 +225,20 @@ class BoardTest(unittest.TestCase):
         folder.mkdir()
         slide = folder / "chapter 5.pdf"
         slide.write_bytes(b"revised chapter")
+        sha = hashlib.sha256(slide.read_bytes()).hexdigest()
         item = {"current": True, "path": str(slide), "course_key": "IMG0001"}
-        index = {"version": 1, "items": {"old": dict(item, size=3), "new": dict(item, size=slide.stat().st_size)}}
-        (folder / board.MATERIALS_FILE).write_text(json.dumps(index), encoding="utf-8")
-        kept = board._materials(folder, [])
-        self.assertEqual([i["size"] for i in kept], [slide.stat().st_size])
+        # Different size, and (re-review 2026-11-27) the same size with different content.
+        for old in (dict(item, size=3, sha256="0" * 64), dict(item, size=slide.stat().st_size, sha256="0" * 64)):
+            index = {"version": 1, "items": {"old": old, "new": dict(item, size=slide.stat().st_size, sha256=sha)}}
+            (folder / board.MATERIALS_FILE).write_text(json.dumps(index), encoding="utf-8")
+            self.assertEqual([i["sha256"] for i in board._materials(folder, [])], [sha])
 
     def test_title_marks_tell_assessments_apart(self):
-        marks = lambda t: board._title_marks({"title": t, "course_key": "INHN0014", "course": "数学分析"})
+        marks = lambda t, course="数学分析": board._title_marks({"title": t, "course_key": "INHN0014", "course": course})
         self.assertTrue(board._same_event(marks("数学分析期末考试日期"), marks("INHN0014期末考试")))
-        self.assertTrue(board._same_event(marks("Short Test 1"), marks("离散结构Short Test1")))
+        self.assertTrue(board._same_event(marks("Short Test 1", "离散结构"), marks("离散结构Short Test1", "离散结构")))
+        self.assertTrue(board._same_event(marks("Bonus Test 3"), marks("Bonus Test 3（已确认12:15，C.0.50）")))
+        self.assertFalse(board._same_event(marks("Final exam resit"), marks("Final exam")))  # re-review 2026-11-27
         self.assertFalse(board._same_event(marks("笔试"), marks("口试")))
         self.assertFalse(board._same_event(marks("Exam"), marks("Oral exam")))  # nothing to compare: keep both
 
