@@ -127,6 +127,31 @@ class PresentationTest(unittest.TestCase):
         plan['tasks'][0]['due_at'] = '2026-11-06T23:59:00+01:00'
         self.assertEqual(planner.check_plan(self.root, '2026-10-23', data=plan), [])
 
+    def test_moodle_calendar_from_the_last_check_skips_what_the_plan_already_lists(self):
+        run = '检查/2026-11-06_100000_1'
+        self.write(f'{run}/receipt.json', {'ok': True})
+        link = 'https://www.moodle.tum.de/mod/assign/view.php?id='
+        self.write(f'{run}/deadlines.json', [
+            {'name': 'Sheet 5 due', 'course': 'Fundamentals of Programming (INHN0002)', 'due': '2026-11-10T18:00:00+01:00', 'url': link + '1', 'type': 'assign'},
+            {'name': 'Sheet 6 due', 'course': 'Fundamentals of Programming (INHN0002)', 'due': '2026-11-12T18:00:00+01:00', 'url': link + '2', 'type': 'assign'},
+            {'name': 'Same link', 'course': 'Fundamentals of Programming (INHN0002)', 'due': '2026-11-14T09:00:00+01:00', 'url': link + '3', 'type': 'assign'},
+            {'name': 'Poll closes', 'course': 'Theory (INHN0013) Campus Heilbronn', 'due': '2026-11-20T12:00:00+01:00', 'url': link + '4', 'type': 'choice'},
+            {'name': 'Already over', 'course': 'Theory (INHN0013)', 'due': '2026-11-05T12:00:00+01:00', 'url': link + '5', 'type': 'quiz'},
+            {'name': 'Foreign link', 'course': 'X', 'due': '2026-11-21T12:00:00+01:00', 'url': 'https://example.com/', 'type': 'quiz'},
+        ])
+        data = dict(self.data, plan={'upcoming': [{'date': '2026-11-12', 'course_key': 'INHN0002', 'title': '习题 6 截止'},
+                                                 {'date': '2026-11-30', 'course_key': 'MA', 'title': 'x', 'url': link + '3'}]})
+        settings = {'courses': {'INHN0002': {'name': '编程基础'}}}
+        with patch.object(planner.sibling('study_settings'), 'load_settings', return_value=settings):
+            result = presentation.moodle_calendar(self.root, data, planner, now=NOW)
+            self.assertIsNone(presentation.moodle_calendar(self.root, dict(data, date='2026-11-01', dates=['2026-11-01', '2026-11-05']), planner, now=NOW))
+        self.assertEqual([(i['date'], i['time'], i['course'], i['course_key'], i['title'], i['url'], i['kind']) for i in result['items']], [
+            ('2026-11-10', '18:00', '编程基础', 'INHN0002', 'Sheet 5 due', link + '1', 'deadline'),
+            ('2026-11-20', '12:00', 'Theory (INHN0013) Campus Heilbronn', None, 'Poll closes', link + '4', 'deadline'),
+            ('2026-11-21', '12:00', 'X', None, 'Foreign link', None, 'quiz')])
+        self.assertTrue(result['checked_at'].startswith('2026-11-06T11:50'))
+        self.assertTrue(all(i['note'] == 'Moodle 日历' for i in result['items']))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
+import json
 import math
 from pathlib import Path
 import re
@@ -109,7 +110,7 @@ def inherit_resources(root, result, p):
     """Fill only missing fields, following carry_of all the way to the original."""
     records = {}
     for day in result.get('dates', []):
-        records.update({f'{day}/{task["id"]}': task for task in p.load_plan(root, day)['tasks']})
+        records.update({f'{day}/{task["id"]}': task for task in p._plan_snapshot(root, day)['tasks']})
     for plan in (result.get('plan') or {}, result.get('previous') or {}):
         for task in plan.get('tasks', []):
             key, seen = task.get('carry_of'), set()
@@ -172,4 +173,73 @@ def decorate(root, result, p, *, now=None):
                 if item and ref.get('version') == item['version']:
                     ref['path'] = item['path']
     result['summary'] = summary(result, p)
+    result['moodle_calendar'] = moodle_calendar(root, result, p, now=now)
     return result
+
+
+COURSE_CODE = re.compile(r'\(([A-Z]{2,}[A-Z0-9]*\d{3,}[A-Z0-9]*)\)')
+MOODLE_LINK = 'https://www.moodle.tum.de/'
+
+
+def moodle_calendar(root, result, p, *, now=None):
+    """Moodle calendar events for the plan page's 即将到来 (2026-11-29, the old 截止日期 page).
+
+    Read from deadlines.json of the newest finished check run, so opening the page never logs
+    in; it is as fresh as that check. Unlike the check record it keeps courses that are not in
+    the course map. Only the plan currently in force (and later ones) gets them: older plans
+    keep their own snapshot. Events the plan already lists (same link, or same course on the
+    same Berlin day) are left out. None when there is nothing to show.
+    """
+    day, today = result.get('date'), result.get('today')
+    if not day or not today:
+        return None
+    current = [d for d in result.get('dates') or [] if d <= today]
+    if current and day < current[-1]:
+        return None
+    try:
+        folder = Path(root) / p.sibling('date_audit').RUNS_DIR
+        runs = sorted((q for q in folder.iterdir() if q.is_dir() and re.match(r'\d{4}-\d{2}-\d{2}_', q.name)), reverse=True)
+        source = next((q / 'deadlines.json' for q in runs
+                       if (q / 'receipt.json').is_file() and (q / 'deadlines.json').is_file()), None)
+        if source is None:
+            return None
+        events = json.loads(source.read_text(encoding='utf-8'))
+        checked = datetime.fromtimestamp(source.stat().st_mtime).astimezone()
+    except (OSError, ValueError):
+        return {'error': 'Moodle 日历暂时读不到。', 'items': []}
+    if not isinstance(events, list):
+        return {'error': 'Moodle 日历暂时读不到。', 'items': []}
+    try:
+        names = {k: v['name'] for k, v in p.sibling('study_settings').load_settings(Path(root) / '规划设定.md')['courses'].items()
+                 if v.get('name')}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        names = {}
+    planned = [u for u in ((result.get('plan') or {}).get('upcoming') or []) if isinstance(u, dict)]
+    links = {u['url'] for u in planned if isinstance(u.get('url'), str)}
+    days = {(u.get('course_key'), u.get('date')) for u in planned if u.get('course_key')}
+    instant = now or datetime.now().astimezone()
+    items = []
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get('name'), str) or not isinstance(event.get('due'), str):
+            continue
+        try:
+            due = datetime.fromisoformat(event['due'])
+        except ValueError:
+            continue
+        if due.tzinfo is None:
+            due = due.astimezone()  # the client writes Windows-local naive times (see study_check)
+        if due < instant:
+            continue
+        local = p.berlin_now(due)
+        course = event.get('course') if isinstance(event.get('course'), str) else ''
+        code = COURSE_CODE.search(course)
+        key = code.group(1) if code and code.group(1) in names else None
+        url = event.get('url') if isinstance(event.get('url'), str) and event['url'].startswith(MOODLE_LINK) else None
+        date = local.date().isoformat()
+        if (url and url in links) or (key and (key, date) in days):
+            continue
+        items.append({'date': date, 'time': local.strftime('%H:%M'), 'course': names.get(key) or course,
+                      'course_key': key, 'title': event['name'], 'url': url,
+                      'kind': 'quiz' if event.get('type') == 'quiz' else 'deadline', 'note': 'Moodle 日历'})
+    items.sort(key=lambda item: (item['date'], item['time'], item['title']))
+    return {'checked_at': p.berlin_now(checked).isoformat(timespec='minutes'), 'items': items} if items else None

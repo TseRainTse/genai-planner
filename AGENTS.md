@@ -32,7 +32,7 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 
 ### 成绩页面的 HTML 结构（2026-10-12 实测，界面语言当时是英文，**不要依赖表头文字**）
 
-- **正式成绩在 TUMonline，不在 Moodle**（用户 2026-10-22 指出）。Moodle 成绩页只有各课自己在 Moodle 里记的评分项（如加分测验、练习得分），很多课是空的。项目不访问 TUMonline（不在白名单），要读它需先征得用户同意。
+- **正式成绩在 TUMonline，不在 Moodle**（用户 2026-10-22 指出）。Moodle 成绩页只有各课自己在 Moodle 里记的评分项（如加分测验、练习得分），很多课是空的。2026-11-28 起用 TUMonline 官方令牌接口读取正式成绩（`tumonline_grades`，见第 14 项）。
 
 - 总览 `/grade/report/overview/index.php`：`table#overview-grade`，`tbody tr` 中带 `emptyrow` 类的是占位空行。
   `td.c0` 是课程名，链接为 `/course/user.php?id=<课程id>&mode=grade&user=<用户id>`；`td.c1` 是总成绩，没成绩时为空串或 `-`。
@@ -98,13 +98,15 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `course_board.py` | 课程清单（首页）：按课程列日期、讲次课件、习题和其他资料；只读本地文件（对照表、材料索引、检查记录、Artemis 勾选），`set_mark()` 只写 `<学习根目录>\Planner\清单进度.json`（Artemis 练习写 `Artemis练习.json`）；知识点 `知识点.json`（`set_points`，命令 `planner.py points todo/set`）；不连 Moodle/Artemis |
 | `date_audit.py` | 漏录检查：读最新一次检查的课程主页、公告和老师/助教帖子快照，找出提到了、但 `检查记录.json` 里没有的考核类日期；只找线索不录入，唯一写入是 `<学习根目录>\Planner\漏录忽略.json` |
 | `focus.py` | 番茄钟和专注统计：`<学习根目录>\Planner\专注记录.json` 里的计时状态、记录和设置；统计是纯函数 `compute_stats()`；不连 Moodle/Artemis |
+| `tumonline.py` | TUMonline 客户端：官方令牌接口 `wbservicesbasic`（个人日历、我的课程、正式成绩），只发往 `campus.tum.de` 的只读端点；令牌由调用方传入 |
 | `artemis_checks.py` | Artemis 练习页上用户自己的勾选：`<学习根目录>\Planner\Artemis练习.json`（键 `<课程id>:<练习id>`），原子写入、损坏拒写；不连 Artemis |
 | `planner.py` | 学习计划文件：读取每晚任务写的计划和状态，写入网页上的打勾记录（`进度.json`）；命令 `debt`（欠账）、`validate`（检查计划）；不连 Moodle/Artemis |
+| `file_cache.py` | 本地 JSON 的解析缓存（2026-11-28 为历史计划页提速）：按（修改时间、大小、文件编号）复用，3 秒内改过的文件逐字节比对；`planner._plan_snapshot()`（日历、欠账、资料继承只读用）和 `study_materials._read()`/`_reconcile()` 用它。共享的对象**只读**；要修改的仍用 `load_plan()`（每次新读） |
 | `practice.py` | Java 练习题：在临时目录编译 `src\`（或 `--solution` 时 `答案\`）和 `test\`，用 JUnit 5 跑测试并输出 JSON；`--init-runner` 生成 `运行测试.bat` |
 | `docs/nightly-plan/` | 每晚学习计划（进阶、可选）：设置方法 `README.md`、给定时任务看的 `每晚任务说明.md`、`规划设定.模板.md`；各人复制到本机后修改 |
 | `course_map.py` | 解析 `<学习根目录>\课程对照表.md`：每门课的本地文件夹、Moodle/Artemis 编号和同步目标 |
 | `docs/DESIGN_SYSTEM.md` | 网页界面设计规范：定位、颜色/字体/间距令牌、组件、状态、响应式、无障碍、番茄钟页规格；改界面前先读 |
-| `web/` | 网页界面前端（`index.html`、`app.js`、`style.css`，纯原生 JS，无外部资源）；首页是课程清单（`#/`），旧的每日计划在「历史计划」（`#/history`）；夜景玻璃深色主题（2026-11-22），规范见 `docs/DESIGN_SYSTEM.md` |
+| `web/` | 网页界面前端（`index.html`、`app.js`、`style.css`，纯原生 JS，无外部资源）；首页是课程清单（`#/`），旧的每日计划在「历史计划」（`#/history`）；**Munich '72 Studio** 视觉体系，顶部横向导航 + 双栏课表舞台 + 钴蓝海报卡 + 明暗切换（2026-11-27），规范见 `docs/DESIGN_SYSTEM.md` |
 | `moodle-ui.bat` | 双击启动网页界面（`tum_moodle_auto.py ui`），关窗口即退出；有终端窗口，排查问题时用 |
 | `app_window.py` | 桌面快捷方式启动网页界面（`ui --app`）：没有终端，页面在用户的 Chrome 里开新标签页；单实例、提示框、日志、创建快捷方式 |
 | `web/app.ico`、`web/icon.png` | 程序图标（2026-10-23 用户选定：TUM 蓝平滑圆角方块 + 白色学士帽 + 金色流苏，扁平简洁），快捷方式和页面图标用；ico 含 16–256 像素 |
@@ -118,6 +120,7 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `tests/test_assign.py` | 作业纯解析离线测试，样例在 `tests/fixtures/assign/` |
 | `tests/test_sync.py` | 假客户端和响应的同步测试：旧版、失败、预览、路径、状态和会话保护 |
 | `tests/test_render.py` | 表格、标题、列表和标签顺序离线测试，样例在 `tests/fixtures/render/` |
+| `tests/test_tumonline.py` | TUMonline 离线测试：只读端点白名单、不跟随跳转、日历/课程/成绩解析、错误说明、申请令牌只在 setup、令牌脱敏 |
 | `tests/test_artemis.py` | Artemis 离线测试：解析、网址白名单、登录只试一次、401 重登一次、脱敏、下载、同步，样例在 `tests/fixtures/artemis/` |
 | `tests/test_web.py` | 网页接口离线测试：令牌/Host/Origin 校验、路由参数、确认才写入、打开文件夹限制、串行执行 |
 | `tests/test_course_map.py` | 对照表解析离线测试，虚构样例 `tests/fixtures/course_map.md` |
@@ -125,6 +128,7 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `tests/test_date_audit.py` | 漏录检查离线测试：各种日期写法、列表引导句、某周、学生帖子不算、只读最新完成的检查、忽略与损坏不覆盖 |
 | `tests/test_focus.py` | 番茄钟离线测试：暂停不计时、晚看时按真实结束时刻记录、自动休息与长休息、提前结束/放弃、跨午夜拆分、统计口径、补录不重叠、导入导出、网页路由 |
 | `tests/test_planner.py` | 计划文件离线测试：选哪天、之前没完成的任务、打勾校验与原子写入、损坏不覆盖、欠账与 `carry_of`、计划检查，样例在 `tests/fixtures/planner/` |
+| `tests/test_file_cache.py` | `file_cache.py` 离线测试：未变复用、同大小同时间的重写也能发现、错误不缓存、快照共享而 `load_plan` 是新副本 |
 | `tests/test_practice.py` | `practice.py` 测试：真实编译一道小题（需 javac/java 和 JUnit jar，缺了就跳过），框架/答案结果、编译错误、`运行测试.bat` 格式 |
 | `README.md` | 中文使用说明（功能、安装入口、安全说明） |
 | `docs/INSTALL.md`、`docs/AI_INSTALL.md` | 手动安装步骤；给 Claude Code / Codex 的安装配置流程 |
@@ -154,6 +158,8 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 ```
 python -I tum_moodle_auto.py setup   # 交互式：TUM ID、密码、可选 TOTP 种子 → Windows 凭据管理器
 python -I tum_moodle_auto.py test    # 真实登录一次并统计课程数（需联网 + 已存凭据）
+python -I tum_moodle_auto.py setup-tumonline [--new]  # 申请 TUMonline 令牌（存进凭据管理器；TUMonline 发邮件，需在网页激活）
+python -I tum_moodle_auto.py test-tumonline  # 检查令牌是否激活、各项权限，只打印条数
 python -I tum_moodle_auto.py mcp     # MCP stdio 服务（.mcp.json 用它）
 python -I tests/mcp_smoke.py         # 不联网：检查 MCP 工具注册
 python -I tum_moodle_auto.py ui      # 本机网页界面（moodle-ui.bat 用它）；--port、--no-browser、--map、--planner
@@ -235,11 +241,12 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
      提交完成后 `_old` 和线上已删除的文件移到回收站，不再保留。
    - 返回 `new/updated/unchanged/removed_online/failed` 各 `{count, files}` 和安全错误清单。文件列表失败或活动未开放时，
      不把旧文件误判为线上删除。状态字段拒绝会话信息，内部捕获的异常使用固定安全说明。
-6. **MCP**：子类 **`TumMcpServer(McpServer)`** 的 `tool_functions()` 定义 17 个带保护的工具，`build_server()` 逐个注册：`list_courses`、`list_activities`、
+6. **MCP**：子类 **`TumMcpServer(McpServer)`** 的 `tool_functions()` 定义 20 个带保护的工具，`build_server()` 逐个注册：`list_courses`、`list_activities`、
    `list_files`、`read_page`、`download`、`upcoming_deadlines`、`grades`、`assignments`、`sync_course`，
-   以及 `artemis_courses`、`artemis_lectures`、`artemis_exercises`、`artemis_channels`、`artemis_posts`、`artemis_download`、`artemis_sync`。
+   以及 `artemis_courses`、`artemis_lectures`、`artemis_exercises`、`artemis_channels`、`artemis_posts`、`artemis_download`、`artemis_sync`，
+   以及 `tumonline_calendar`、`tumonline_courses`、`tumonline_grades`。
    每个工具都经过 `_guard_tool` 包装：任何未处理异常都变成
-   `{"error": …}`，并用 `safe_error()` 把两个客户端内存中的 cookie 值和 sesskey 替换成 `***`（另按标签遮住 `jwt=`、`access_token=`）。
+   `{"error": …}`，并用 `safe_error()` 把两个客户端内存中的 cookie 值和 sesskey 替换成 `***`（另按标签遮住 `jwt=`、`access_token=`、`pToken=`；TUMonline 令牌值也在遮盖列表里）。
    工具层不再自动重新登录；重新登录只在客户端层发生，且只试一次。
    新增工具时，在 `tool_functions()` 里用同一个 `tool` 包装注册，保持现有工具名和参数不变（客户端依赖它们），
    并同步更新 `tests/mcp_smoke.py` 里的 `EXPECTED_TOOLS`。`build_server(read_only=True)` 只注册只读工具（见第 9 项）。
@@ -282,21 +289,17 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
    - 同步目标来自 `course_map.py` 解析的对照表：Moodle 和 Artemis 都是 `<学期>\<课程文件夹>\Official`（Moodle 可用行里
      `→` 指定别的子目录，现在的对照表没有用）；单文件下载默认放该课 `_Inbox\`。对照表格式变了要同步改 `course_map.py` 和样例。
    - **课程清单**（2026-11-21 用户要求，取代今日计划成为首页 `#/`，见第 12 项）。
-   - **今日计划**（2026-10-22 重做界面时加入，曾是首页；2026-11-21 起在「历史计划」`#/history`；截止日期移到 `#/deadlines`，某天的计划是 `#/plan/<日期>`）：
+   - **今日计划**（2026-10-22 重做界面时加入，曾是首页；2026-11-21 起在「历史计划」`#/history`，某天的计划是 `#/plan/<日期>`；单独的「截止日期」页 `#/deadlines` 2026-11-29 应用户要求删除（只显示 Moodle 日历里待操作的事件，比计划的「即将到来」和首页「近 14 天」都少），旧链接跳到历史计划，`/api/deadlines` 和 `upcoming_deadlines` 工具保留。同日起历史计划「即将到来」合并 Moodle 日历：`planner_presentation.moodle_calendar()` 读最新一次完成的检查里的 `检查\<run>\deadlines.json`（不登录、不联网，新旧取决于那次检查；含对照表外的课），只给当前计划及以后的计划；计划里已有同一链接、或同课同一天（柏林时间）的事项不重复，前端按日期插入并标「Moodle 日历」）：
      `GET /api/plan?date=` 和 `POST /api/progress {date, task, state}` 只经 `planner.py` 读写规划文件夹（默认
      `<学习根目录>\Planner`，`--planner` 可改），**不调用工具、不登录**，所以打开首页不需要联网。打勾可随时改，不需要 `confirm`，
      但只接受计划里真实存在的任务编号，`dropped`（不再补）只对 `origin: "debt"` 的任务。格式见第 10 项。
-   - **样式：夜景玻璃，只有深色**（2026-11-22 用户给了一张深色财务仪表盘模板，选定方案 A；规范见 `docs/DESIGN_SYSTEM.md`）：
-     整页铺 CSS 画的夜景光斑（`body::before`，71 层渐变，种子固定，左上角保持暗），内容在深色玻璃面板上（较密的半透明底 +
-     淡光泽 + 细亮边；**面板、导航栏不用 `backdrop-filter`**：2026-11-22 用户反馈卡顿，实测每块面板实时模糊让滚动时 Chrome 合成线程的
-     工作多 3–9 倍，只留给对话框和阅读侧栏），苔绿 `#7cc58c` 到黄绿 `#cfdc5b` 的渐变只用于进度（计时圆环、进度条、柱状图、热力图）。
-     标题和大数字用 Segoe UI Variable Display 细体，正文 Segoe UI Variable Text，不下载字体。左侧 88px 玻璃导航栏是图标加小字
-     （当前页白色实心圆、`aria-current`；手机上变成顶部横向可滑动的一条，当前项自动滚进可见区）；顶栏是按时间的问候、日期、
-     正在计时的番茄钟胶囊（`#nav-timer`，点了去番茄钟页）和「仅本机」。**没有浅色/深色开关**（`moodle-ui-theme` 的 localStorage 不再读）。
-     课程颜色仍按 `course_key` 前缀，只是调亮适配深色。课程标识用圆点，不用一侧粗竖条（Impeccable 规则 side-tab）。
-     以前的暖色纸感（2026-10-22 至 2026-11-21）和瑞士国际主义风格（2026-10-24 试过、次日回退）都已停用；除非用户再提，不要改回。
-     界面检查用 `tests/preview_offline.py`（虚构计划，不登录）；玻璃是半透明的，对比度要按玻璃下最亮的背景实测（2026-11-22 用
-     Playwright 隐藏文字截图逐个文字框测过 10 个页面 × 1440/1024/375 宽，全部 ≥ 4.5:1）。
+   - **样式：Munich '72 Studio 视觉体系，支持浅色默认 + 深色切换**（2026-11-27 用户要求更大胆地重做排版与配色，规范见 `docs/DESIGN_SYSTEM.md`）：
+     抛弃此前的双风格与左侧边栏布局，改为**慕尼黑 72 年代平面海报与当代工程工作室混合体**：
+     - **配色体系**：浅色以高明度**矿物桦白（`#ECEAE4` / `#FAF9F5`）**配重度印刷墨（`#141413`）作中性基底，用 **TUM 巴伐利亚电钴蓝（`#0047B3`）**承载海报型重点模块（首页总览 Hero、番茄钟主卡、统计首卡），并用**慕尼黑信号黄（`#FFD400`）**严格标注焦点与状态（当前导航项、主行动按钮、环形进度弧、今日柱状条、48 小时内紧急截止票签）；深色模式切换为深夜钴蓝工作台（`#0A0E1A` / `#121829` + `#FFD400` 信号点缀 + `#5AC8FA` 高对比链接）。
+     - **顶部导航（`.masthead`）**：吸顶横向标牌栏，含实心电钴蓝 `.tum-flag` 标志、双簇分组横向导航 `.topnav`（保留 `.sidebar` 类供移动端自动居中滚动，共 8 个 `a[data-nav]` 入口）以及右端问候/番茄状态气泡/#theme-toggle 明暗开关（无 `#style-switch`）。
+     - **首页双栏舞台（`.board-stage`）**：上方为整块电钴蓝总览海报 `.board-hero`（含信号黄总进度百分比与实时进度条 `.hero-bar`），下方左主右雷达分栏——左侧筛选栏与课程手风琴（展开后电脑端 `.board-split` 双栏并排展示「课件」与「习题」），右侧吸顶 `.board-radar` 只放「可能漏录的日期」，没有候选时课程列表占满整行（「近 14 天」票签和海报里的「近 N 天 n 项安排」2026-11-29 应用户要求删除，近期截止和考试只看历史计划的「即将到来」；每门课块里的「日期」和下一项日期保留，`/api/board` 仍返回 `upcoming`）。
+     - **工程边界**：零内联 `style="..."` 属性、零 `innerHTML`、零外部字体/CDN、零 `text-transform: uppercase`、滚动面板不用 `backdrop-filter`；统计与计划核心逻辑测试切片保持原样。
+     界面检查用 `tests/preview_offline.py`（虚构计划、课程清单及近三周专注记录，不登录）。
 7. **Artemis**（`artemis.py`，事实见上文「Artemis」）：`TumArtemis(credentials)` 由 `make_artemis_client()` 构造，
    传入 `Credentials.get`，和 Moodle 共用凭据；`artemis.py` 自己不碰 keyring。懒登录：没有 `jwt` cookie 时先登录；
    请求返回 401 时重新登录并重试一次；登录被拒（401）直接报错，不重试。不跟随跳转，遇到跳转报错。
@@ -324,7 +327,7 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
    - 走 OpenAI 官方 **Secure MCP Tunnel**（github.com/openai/tunnel-client，当时 v0.0.16，有 Windows 版）：本机的
      `tunnel-client run` 只向外连 `api.openai.com:443`，不开端口、没有公网地址；ChatGPT 添加自定义 MCP 时「连接」选「隧道」。
      用户确认过要求：只读、必须有访问限制、平时不开、手动启动（关窗口即断开）。不要改成 ngrok/公网 URL 方案。
-   - `READ_ONLY_TOOLS`：12 个查看工具（不含 `download`、`sync_course`、`artemis_download`、`artemis_sync`）。
+   - `READ_ONLY_TOOLS`：15 个查看工具（含 3 个 TUMonline 工具）（不含 `download`、`sync_course`、`artemis_download`、`artemis_sync`）。
      `read_only_tools()` 在 `_guard_tool` 外再包一层 `_read_only_tool`：参数里出现 `sesskey`（含 URL 编码）直接拒绝、
      不发请求（Moodle 的改动类 GET 都要 sesskey）；结果用 `redact_secrets()` 遮住内存会话值和 `sesskey=` 值。
      完整的 `mcp` 服务行为不变。新增查看类工具时，评估后再决定是否加入 `READ_ONLY_TOOLS`。
@@ -444,7 +447,7 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
       剩下 9 讲是还没读过的课件，留给每晚任务（规则写在每晚说明第 3 节）。
     - 文件不能从网页直接打开（`/api/open-folder` 只开文件夹），每行有「打开文件夹」；经 Tailscale 远程访问时不显示这个按钮。
     - 日期：有 `due_at` 的按时刻；没有 `due_at` 但 `raw_due` 以 `YYYY-MM-DD` 开头的显示为「时间待定」并按那天排序（`YYYY-MM-DD 那周` 显示为「12/14 那周」，那周结束前一直列出）；完全没有日期、未完成的 exam/registration/withdrawal/project 显示为「日期未定」排在最后；同一门课同类同一天已有精确时刻、且标题说的是同一件事（去掉括号里的备注、课程代号、课程名和 exam/考试/日期 等泛词后，剩下的词和汉字完全相同；`Final exam` 和 `Final exam resit` 不算）时，只有日期的那条不再重复显示；同一天的口试和笔试两条都显示（2026-11-27 修）。**清单只显示检查记录里的日期**：2026-11-21 发现离散结构 1/12、1/26 短测和数学分析 12/10、1/14、1/28 加分测验只写在课程主页和考核汇总里、从没 ingest，已补录（来源 `moodle:shorttests-121036`、`moodle:bonustests-121121`、`artemis:shorttests-626`）；同日又补录生成式 AI 现场作业 2/3、期中/期末展示（`moodle:assessments-121084`）和编程基础监督练习 2（`artemis:assessments-585`）。每晚/日间说明里已要求远期测验日期、按周公布的考核和「一共几次」的每一次都要 ingest。
-    - 界面：最上面「近 14 天」所有课的截止/测验/报名；每门课一个可折叠块（展开状态和筛选「没做完/本周新增/全部」存在 localStorage），
+    - 界面：（原来最上面的「近 14 天」2026-11-29 已删除，见第 8 项）每门课一个可折叠块（展开状态和筛选「没做完/本周新增/全部」存在 localStorage），
       块标题有「课件 x/y · 习题 x/y」「新 n」和下一项日期。2026-11-21 用虚构数据（`tests/preview_offline.py`，含 `board_demo`）检查了浅/深色、
       手机宽度和打勾，用真实数据只读看过一遍（8 门课）。
 
@@ -461,19 +464,41 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
       （`{version: 1, dismissed: {编号: {at, reason, course_key, date, week_of, text}}}`），必须写原因，只能忽略当前候选里有的编号；
       文件损坏或版本不认识时检查报错、不覆盖。
     - `collect` 结束后把候选写进 `receipt.json` 的 `possibly_missing`；每晚/日间任务必须逐条处理（录入或写明原因忽略），规则在
-      `docs/nightly-plan/每晚任务说明.md` 和本机说明里。课程清单首页在「近 14 天」下面显示「可能漏录的日期」卡片，用户可以点「不是考核」。
+      `docs/nightly-plan/每晚任务说明.md` 和本机说明里。课程清单首页右侧显示「可能漏录的日期」卡片，用户可以点「不是考核」。
     - 2026-11-21 用真实快照验证：检查记录清空时能找回所有之前漏掉的考核（离散结构短测 2/3、数学分析加分测验 3–5、生成式 AI 作业和展示、
       计算机结构短测 1）；正常记录下剩 5 条（考试周期范围、答疑课、报名开始日、已写明的第二周），核对原文后都已写明原因忽略。
     - 看不到的：只写在课件 PDF、邮件、TUMonline 或课上口头说的日期。会有误报（讲座日期、考试周期范围），所以有「忽略」这一步。
 
+14. **TUMonline 令牌接口**（2026-11-28 用户要求「可以直接访问」，并选定官方令牌接口而不是模拟浏览器登录；`tumonline.py`，
+    命令 `setup-tumonline`、`test-tumonline`，工具 `tumonline_calendar`、`tumonline_courses`、`tumonline_grades`）：
+    - 起因：日间检查用 Claude in Chrome 看 TUMonline，Chrome 里 TUMonline 一登出（闲置超时、电脑睡眠）就只能看到公开首页，代理又不能替用户输密码。
+    - 实测（2026-11-28）：TUMonline 网页登录是 Keycloak（`/tumonline/co/public/sec/auth/realms/CAMPUSonline_SP`，客户端 `co-desktop-user`，
+      先填用户名，再转 `TUM_PROD_IDP` 领域），网页本身是两个单页应用（`ee/ui/ca2`、`co/co-desktop`），逆向成本高、改版就坏，**没有走这条路**。
+      TUM Campus App 用的 `https://campus.tum.de/tumonline/wbservicesbasic.<函数>?pToken=…` 仍在工作（无效令牌返回
+      `<error><message>Token ist ungültig!</message></error>`）。端点名和 XML 字段取自 github.com/TUM-Dev/campus-flutter。
+    - 令牌：`wbservicesbasic.requestToken?pUsername=<TUM ID>&pTokenName=TUM Study Helper` 返回 `<token>`，TUMonline 给用户发邮件；
+      用户在 TUMonline「令牌管理」里激活并勾选权限（日历、我的课程、成绩）后才能用。`isTokenConfirmed` → `<confirmed>true|false</confirmed>`；
+      未激活 `Token ist nicht bestätigt!`，没权限 `Keine Rechte für Funktion …`。令牌存凭据管理器 `tumonline_token`，不需要密码、不会因闲置登出。
+      2026-11-28 申请并由用户激活后实测：日历 230 条（10/29 到次年 2/8，约前一个月到学期末，范围由 TUMonline 决定）、成绩 1 条可读；`veranstaltungenEigene` 当时返回服务器端错误「Kalenderabruf temporär nicht möglich! … Techniker ist informiert!」，工具原样报错，以后再测。
+    - `TumOnlineSession.send()` 只放行 https、`campus.tum.de`、443、无用户信息、路径为 `/tumonline/wbservicesbasic.` 加
+      `isTokenConfirmed`/`kalender`/`veranstaltungenEigene`/`noten`；`requestToken` 只在 `request_token()` 期间临时放行（setup 用）。
+      `terminCreate`、`terminDelete`、`secretUpload` 等有副作用的端点永远不放行。不跟随跳转；响应最多 8 MB；XML 带 DOCTYPE/ENTITY 直接拒绝。
+    - 字段：日历 `<events><event>`：`nr`、`status`（含 CANCEL 为取消）、`url`、`title`、`description`、`dtstart`/`dtend`（柏林本地时间
+      `YYYY-MM-DD HH:MM:SS`，原样返回）、可重复的 `location`；`url` 只保留 campus.tum.de 且不带 pToken 的链接。课程/成绩是 `<rowset><row>`，
+      只取文档写明的字段，学号类字段（`studienidentifikator`、`st_studium_nr`、`pv_kand_nr`）不返回；成绩另有 `lv_credits`（学分）。
+      实测日历 `description` 是「`fix`/`verschoben`; `Abhaltung`（上课）/`Prüfungstermin`（考试）; 备注」，标题带模块代号如 `(INHN0004)`，所以工具另给 `appointment_type`、`exam`、`module_code`（考试条目的标题可能没有代号）；`url` 全是 `lv.detail?cLvNr=`；同一时段可能有多条重复（不同教室/组）。日历接口返回的时间范围由 TUMonline 决定，
+      工具再按 `days_before`/`days_after` 过滤，`total_in_feed` 是过滤前条数。
+    - **读不到的**：考试/课程报名和退选期限（令牌接口没有）。这些仍需用户授权后由代理在浏览器只读查看，或看报名确认邮件。
+
 ## 安全规则（必须遵守）
 
-- 凭据只放在 Windows 凭据管理器（服务名 `tum-moodle-sso`：`username`、`<用户名>`→密码、`totp_secret`）。
+- 凭据只放在 Windows 凭据管理器（服务名 `tum-moodle-sso`：`username`、`<用户名>`→密码、`totp_secret`、`tumonline_token`）。
   **绝不**写入文件、日志、测试输出或 git；**不要**读取并打印 keyring 里的值。
 - Moodle 会话 cookie 和 `sesskey` 只放在内存：不落盘、不打印、不出现在错误信息里。
 - 工具默认**只读**。交作业、发帖、改设置等写操作，未经用户明确要求不要实现。
 - 网络请求只发往 `www.moodle.tum.de`，以及登录相关的 `login.tum.de`、`tumidp.lrz.de`；Artemis 部分只发往 `artemis.tum.de`
   （2026-10-20 用户同意加入白名单）。Artemis 的 `jwt` cookie 与 Moodle 会话同样只放内存。
+  TUMonline 只发往 `campus.tum.de` 的 `wbservicesbasic` 只读端点（2026-11-28 用户同意，见第 14 项）；不模拟网页登录、不发密码。
   ChatGPT 只读版运行时，OpenAI 的 `tunnel-client` 连 `api.openai.com`（2026-10-21 用户同意）；项目的 Python 代码本身不连 OpenAI。
   给远程客户端（ChatGPT）的工具只能是只读工具，不能写盘。
   带会话的请求（下载、读页面）必须先校验 URL 的 scheme 是 https、主机名在白名单内。
@@ -539,6 +564,7 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
 
 - `planner_presentation.py` 是纯读取层：综合正式计划、运行记录和草稿生成 `view.generation`，补齐顺延任务丢失的 materials/practice/due_at；不写盘、不发布。
 - `/api/plan` 新增 generation/summary，保留旧字段；当天预算完成量不含自动顺延，补旧另计，累计待补仍用原项去重。专注总量用 `focus.load` + `compute_stats`，不可换成会结算写盘的 `focus.stats`。
+- 2026-11-29 提速（用户反馈历史计划页要等好几秒）：`view()` 的 `derived.task_remaining` 只留当天和前一天的条目（`derived()` 本身仍完整），响应从约 667 KB 降到约 232 KB；前端看过的计划和首页课程清单先显示上次的副本（`viewWithCopy`/`fetchCopy`/`copyWrite`，本标签页 sessionStorage，最多 8 份；课程清单打勾、知识点标记、「不是考核」在原数据上改，同时 `copyWrite` 更新副本）；成绩、课程详情各标签、Artemis 练习、专注统计和记录用 `load(容器, work, keep)`：保留上次渲染的节点（只在内存，刷新页面就没有），再次进入先显示它们，副本期间 `inert` 不能点，新数据到了再换掉并保持滚动位置；同一页较早的请求晚到时不画、不存。
 - UI 保留暖色设计；一周日期条、折叠月历、前两条提醒、最多三项优先入口；各课旧任务和完成项默认折叠，展开状态按日期/课程保存在 sessionStorage，反馈展开也保留。
 - 生成状态匹配正式文件 run_id 时认定已发布；超过60分钟无更新只提示可能中断。新增可选 due_at 必须带时区，旧正文作为当日原文，不猜截止日期。
 - 发布命令写入后重新读回核对内容与 run_id；每晚任务成功通知之前还需核对正式计划。不要从网页 GET 请求触发发布或修复文件。
@@ -586,8 +612,8 @@ python -I tum_moodle_auto.py chatgpt        # 前台运行 tunnel-client（chatg
 
 - 用途：定时任务（或手动）白天检查一次截止日期、课程主页和公告、同步课件，生成提醒；每晚计划也复用它的采集。
   通用流程写在 `docs/nightly-plan/每晚任务说明.md`「日间检查」；个人的检查时间、任务名写在 `AGENTS.local.md`。
-- **TUMonline**：项目的 Python 代码**不访问** TUMonline（不在两个 HTTP 客户端的白名单里，也不要加）。用户明确授权后，代理可以用
-  浏览器只读查看本人的课表、考试/课程/习题课报名退选期限、考试安排和正式成绩；不导出 cookie、不调用内部接口、不替用户报名或退选。
+- **TUMonline**：2026-11-28 起课表/考试时间、我的课程和正式成绩先用 `tumonline_*` 工具（令牌接口，见第 14 项），不依赖浏览器登录。
+  令牌接口没有的报名/退选期限，用户明确授权后代理仍可用浏览器只读查看；不导出 cookie、不调用网页内部接口、不替用户报名或退选。
 - `study_check.py`调用现有TumMcpServer带保护函数，复用同步和材料索引；网页接口保持原有行为。
 - 本地 `检查记录.json` 是持久来源状态/事项/提醒outbox；失败保留上次结果。结果写检查目录report.json并读回核对后才能ack，
   不依赖原聊天。ack表示已归档供查看，不表示用户已读或收到推送。

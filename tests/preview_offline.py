@@ -208,6 +208,43 @@ def board_demo(case):
     planner_dir.joinpath("清单进度.json").write_text(json.dumps({"version": 1, "marks": marks}), encoding="utf-8")
 
 
+def focus_demo(case):
+    """Fictional focus sessions across the past two weeks so the stats charts and heatmap render."""
+    from datetime import datetime, timezone
+    import focus
+    now = datetime.now(timezone.utc)
+    base_day = now.replace(hour=8, minute=0, second=0, microsecond=0)
+    courses = [("INHN0002", "Programming", "Java Exercise"), ("INHN0004", "Discrete Structures", "Lecture 4 Notes"),
+               ("INHN0011", "Databases", "SQL Sheet"), ("IMG0001", "Imaginary Algorithms", "Dynamic Programming")]
+    sessions = []
+    idx = 0
+    for days_ago in range(0, 21):
+        if days_ago in (3, 7, 12, 16):
+            continue
+        count = 1 + (days_ago % 4)
+        if days_ago == 0:
+            count = 2
+        day_start = base_day - timedelta(days=days_ago)
+        for slot in range(count):
+            idx += 1
+            start = day_start + timedelta(hours=slot * 2)
+            if start + timedelta(minutes=25) > now:
+                continue
+            end = start + timedelta(minutes=25)
+            key, course, title = courses[(days_ago + slot) % len(courses)]
+            sessions.append({
+                "id": f"deafcafe{idx:08x}", "kind": "pomodoro",
+                "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds"),
+                "segments": [[start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")]],
+                "focus_seconds": 1500, "planned_seconds": 1500, "completed": True,
+                "task": {"course_key": key, "course": course, "title": title},
+            })
+    data = focus._empty()
+    data["sessions"] = sessions
+    data["cycle"] = {"date": now.date().isoformat(), "count": sum(1 for s in sessions if s["start"].startswith(now.date().isoformat()))}
+    case.planner_dir.joinpath(focus.FILE).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=fixture.PORT)
@@ -220,6 +257,7 @@ def main():
     case.setUp()
     artemis_demo(case)
     board_demo(case)
+    focus_demo(case)
     if args.stress:
         stress_plan(case)
     if args.interrupted:

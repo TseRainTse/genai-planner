@@ -1,7 +1,7 @@
 # TUM 学习小助理（tum-study-helper）
 
 让 AI 助手（Claude Code、Codex 等）帮你查看**自己的** TUM Moodle 和 Artemis：课程、课件、截止日期、成绩、作业状态、
-课程公告，并把每门课的课件自动整理到电脑上。另有一个只在本机运行的网页界面：今日学习计划、番茄钟和专注统计、截止日期、
+课程公告，并把每门课的课件自动整理到电脑上。另有一个只在本机运行的网页界面：今日学习计划（含即将到来的截止和考试）、番茄钟和专注统计、
 课程浏览、同步中心。
 
 > **English:** A personal, read-only helper for TUM Moodle and Artemis: an MCP server for AI assistants (Claude Code, Codex, …)
@@ -19,9 +19,10 @@
 | “未来两周有什么要交的？” | `upcoming_deadlines`、`assignments`、`artemis_exercises` |
 | “FoP 的 Artemis 公告里说监督练习怎么安排？” | `artemis_channels`、`artemis_posts` |
 | “查一下我的 Moodle 成绩” | `grades`（正式成绩在 TUMonline，不在这里） |
+| “我的正式成绩和下周的考试安排？” | `tumonline_grades`、`tumonline_calendar`（TUMonline 官方令牌接口，需先运行 `setup-tumonline` 并在 TUMonline 激活令牌） |
 | “先预览，再把离散结构的课件同步到电脑上” | `sync_course`、`artemis_sync`（默认只预览） |
 
-- **本机网页界面**：双击桌面图标打开，不用 AI 也能看截止日期、浏览课程、一键同步所有课、看每门课要学的课件和习题（课程清单）、用番茄钟。
+- **本机网页界面**：双击桌面图标打开，不用 AI 也能看近期截止和考试、浏览课程、一键同步所有课、看每门课要学的课件和习题（课程清单）、用番茄钟。
 - **课件自动整理**：同一门课 Moodle 和 Artemis 的文件合在一起，按 `Slides`、`Exercises`、`Exams`、`Other` 分类；
   线上更新时换成新版，旧版移到回收站，你改过（批注过）的文件保留。
 - **进阶（可选）**：每晚 23:30 由 AI 自动生成第二天的学习计划和 Java 练习题；在 ChatGPT 网页版只读使用；

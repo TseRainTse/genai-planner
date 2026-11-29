@@ -178,6 +178,14 @@ function show(...children) {
   main.replaceChildren();
   append(main, children);
 }
+function pageHead(title, brief = null, moreText = null, right = null) {
+  const left = h("div", { class: "page-head-main" },
+    h("div", { class: "page-title-line" },
+      h("h1", null, title),
+      moreText ? h("details", { class: "help-pop" }, h("summary", null, "说明"), h("p", null, moreText)) : null),
+    brief ? h("p", { class: "page-sub" }, brief) : null);
+  return h("header", { class: "page-head" }, left, right ? h("div", { class: "page-head-side" }, right) : null);
+}
 
 let toastTimer;
 function toast(text, error = false) {
@@ -190,14 +198,33 @@ function toast(text, error = false) {
 }
 
 // Render an async section: placeholder → content, or a readable error.
-async function load(container, work) {
-  container.replaceChildren(h("div", { class: "empty" }, "正在读取…"));
+// keep: a name for this view. The nodes of its last good render stay in memory (this page load
+// only) and are shown again at once, unclickable, while the fresh render is read; some views wait
+// for Moodle or Artemis for seconds. Plans and the course board keep data instead (viewWithCopy).
+const keptViews = new Map();
+async function load(container, work, keep = null) {
+  const kept = keep ? keptViews.get(keep) : null;
+  if (kept) {
+    kept.forEach(node => { if (node.nodeType === 1) node.inert = true; });
+    container.replaceChildren(...kept);
+  } else container.replaceChildren(h("div", { class: "empty" }, "正在读取…"));
   try {
     const result = await work();
+    const scroll = window.scrollY;
     container.replaceChildren();
     append(container, [result]);
+    if (kept) window.scrollTo(0, scroll);
+    if (keep && container.isConnected) {
+      keptViews.delete(keep);
+      keptViews.set(keep, [...container.childNodes]);
+      while (keptViews.size > 24) keptViews.delete(keptViews.keys().next().value);
+    }
   } catch (e) {
-    container.replaceChildren(notice(e.message || String(e)));
+    const message = e.message || String(e);
+    if (kept && container.isConnected && kept.every(node => node.parentNode === container)) {
+      kept.forEach(node => { if (node.nodeType === 1) node.inert = false; });
+      container.prepend(notice("没能读取最新的内容，下面是上次读到的。" + message));
+    } else container.replaceChildren(notice(message));
   }
 }
 
@@ -215,8 +242,30 @@ function confirmDialog(title, body, okText = "确定") {
   });
 }
 
-// ---------------------------------------------------------------- top bar
-// Dark "night glass" only (2026-11-22); the top bar greets by the time of day and shows today's date.
+// ---------------------------------------------------------------- top bar & theme
+// Munich '72 Cobalt & Signal theme: mineral birch light (default) and midnight cobalt dark.
+
+const THEME_KEY = "tum-ui-theme";
+function applyTheme(theme) {
+  const mode = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = mode;
+  const btn = $("#theme-toggle"), label = $("#theme-toggle-text");
+  if (btn) {
+    btn.setAttribute("aria-pressed", String(mode === "dark"));
+    btn.setAttribute("aria-label", mode === "dark" ? "切换到浅色模式" : "切换到深色模式");
+  }
+  if (label) label.textContent = mode === "dark" ? "浅色" : "深色";
+}
+(function initTheme() {
+  let theme = "light";
+  try { theme = localStorage.getItem(THEME_KEY) || "light"; } catch (e) { /* in-memory fallback */ }
+  applyTheme(theme);
+  $("#theme-toggle")?.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* ignore storage errors */ }
+  });
+})();
 
 function greetingText(hour) {
   return hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 13 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
@@ -225,7 +274,7 @@ function updateTopbar() {
   const now = new Date();
   const greet = $("#greet"), date = $("#today-date");
   if (greet) greet.textContent = greetingText(now.getHours());
-  if (date) date.textContent = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${WEEKDAYS[now.getDay()]}`;
+  if (date) date.textContent = `${now.getMonth() + 1} 月 ${now.getDate()} 日 ${WEEKDAYS[now.getDay()]}`;
 }
 
 // ---------------------------------------------------------------- formatting
@@ -286,12 +335,6 @@ async function titlesById() {
   try {
     const map = await courseMap();
     return new Map(map.entries.filter(e => e.moodle_id).map(e => [e.moodle_id, e.title]));
-  } catch (e) { return new Map(); }
-}
-async function titlesByMoodleName() {
-  const byId = await titlesById();
-  try {
-    return new Map((await courseList("all")).filter(c => byId.has(c.id)).map(c => [c.name, byId.get(c.id)]));
   } catch (e) { return new Map(); }
 }
 
@@ -450,15 +493,81 @@ function jumpToCourse(key, name) {
   target.classList.add("flash");
 }
 
-function viewPlan(date) {
+// Pages seen before in this tab (plans, the course board) are shown at once from the last
+// response, then replaced by the fresh one (reading them takes the helper a few hundred
+// milliseconds). Copies live only in this tab (sessionStorage, like the token), the newest
+// COPY_LIMIT pages.
+const COPY_LIMIT = 8;
+const copyMemory = new Map();  // JSON text, so a render can never change a kept copy
+const copyLoadSeq = new Map();
+function copyRead(key) {
+  let text = copyMemory.get(key) || null;
+  if (!text) try { text = sessionStorage.getItem(key); } catch (e) { /* in-memory only */ }
+  try { return text ? JSON.parse(text) : null; } catch (e) { return null; }
+}
+function copyWrite(key, data) {
+  const text = JSON.stringify(data);
+  copyMemory.delete(key);
+  copyMemory.set(key, text);
+  while (copyMemory.size > COPY_LIMIT) copyMemory.delete(copyMemory.keys().next().value);
+  try {
+    const order = JSON.parse(sessionStorage.getItem("page-copy-order") || "[]").filter(k => k !== key);
+    order.push(key);
+    while (order.length > COPY_LIMIT) sessionStorage.removeItem(order.shift());
+    sessionStorage.setItem("page-copy-order", JSON.stringify(order));
+    sessionStorage.setItem(key, text);
+  } catch (e) {
+    try { sessionStorage.removeItem(key); } catch (e2) { /* full or unavailable: memory still works */ }
+  }
+}
+// newest: no later request for the same page has started, so this answer may be shown and kept.
+async function fetchCopy(key, path) {
+  const seq = (copyLoadSeq.get(key) || 0) + 1;
+  copyLoadSeq.set(key, seq);
+  const data = await api(path);
+  const newest = copyLoadSeq.get(key) === seq;
+  if (newest) copyWrite(key, data);
+  return { data, newest };
+}
+// Draws render(copy) at once when there is one, then render(fresh data) in its place.
+function viewWithCopy(key, path, render, label) {
   const holder = h("div");
   show(holder);
-  statusText = "正在读取计划…";
-  load(holder, async () => {
+  const route = location.hash;
+  let stale = false;
+  const cached = copyRead(key);
+  if (cached) {
+    try { append(holder, [render(cached)]); stale = true; }
+    catch (e) { holder.replaceChildren(); }  // a copy the current page code cannot read: wait instead
+  }
+  // Clicks on the old copy could act on ticks that changed since; they wait for the fresh one.
+  if (stale) holder.inert = true;
+  else holder.replaceChildren(h("div", { class: "empty" }, "正在读取…"));
+  statusText = `正在读取${label}…`;
+  (async () => {
     try {
-      return planPage(await api("/plan" + (date ? "?date=" + encodeURIComponent(date) : "")), !date);
+      const { data, newest } = await fetchCopy(key, path);
+      if (!newest || location.hash !== route || !holder.isConnected) return;
+      const scroll = window.scrollY;
+      const page = render(data);
+      holder.replaceChildren();
+      append(holder, [page]);
+      holder.inert = false;
+      if (stale) window.scrollTo(0, scroll);
+    } catch (e) {
+      if (location.hash !== route || !holder.isConnected) return;
+      holder.inert = false;
+      const message = e.message || String(e);
+      if (stale) holder.prepend(notice(`没能读取最新的${label}，下面是上次读到的内容。` + message));
+      else holder.replaceChildren(notice(message));
     } finally { statusText = ""; }
-  });
+  })();
+}
+
+function planCacheKey(date) { return "plan-cache:" + (date || "today"); }
+function planPath(date) { return "/plan" + (date ? "?date=" + encodeURIComponent(date) : ""); }
+function viewPlan(date) {
+  viewWithCopy(planCacheKey(date), planPath(date), data => planPage(data, !date), "计划");
 }
 
 let planToday = berlinDate();
@@ -498,7 +607,7 @@ function planWeek(entries, shown, today) {
     const iso = isoDate(date), entry = byDate.get(iso);
     const cls = "week-day" + (iso === shown ? " selected" : "") + (iso === today ? " today" : "");
     const children = [h("span", null, WEEKDAYS[date.getDay()]), h("b", null, String(date.getDate())),
-      h("small", null, entry ? [`${entry.planned_done ?? entry.done}/${entry.planned_tasks ?? entry.tasks}`, h("span", { class: "week-count-label" }, " 项安排")] : iso === today ? "尚无计划" : "—")];
+      h("small", null, entry ? [`${entry.planned_done ?? entry.done}/${entry.planned_tasks ?? entry.tasks}`, h("span", { class: "week-count-label" }, " 项安排")] : iso === today ? "尚无计划" : "无安排")];
     return entry || iso === today ? h("a", { class: cls, href: iso === today ? "#/history" : "#/plan/" + iso,
       "aria-current": iso === shown ? "date" : null, "aria-label": planDayLabel(iso, today) }, children) : h("span", { class: cls + " unavailable" }, children);
   }));
@@ -544,7 +653,7 @@ function planPage(data, automatic) {
   const plan = data.plan, today = data.today, day = data.date;
   planToday = today;
   const derived = data.derived || {};
-  const currentPlan = { ...plan, ...derived, learning_feedback: data.learning_feedback };
+  const currentPlan = { ...plan, ...derived, learning_feedback: data.learning_feedback, moodle_calendar: data.moodle_calendar };
   const refreshPage = async (options = {}) => {
     const route = location.hash, scroll = window.scrollY;
     const anchor = options.anchor && document.getElementById(options.anchor);
@@ -553,8 +662,8 @@ function planPage(data, automatic) {
     const groupBefore = group && group.getBoundingClientRect().top;
     const fallback = anchor && [...document.querySelectorAll('.task')].find(el => el !== anchor && planVisible(el) && el.getBoundingClientRect().top > before);
     const fallbackBefore = fallback && fallback.getBoundingClientRect().top;
-    const latest = await api("/plan?date=" + encodeURIComponent(day));
-    if (location.hash !== route) return;
+    const { data: latest, newest } = await fetchCopy(planCacheKey(automatic ? null : day), planPath(day));
+    if (location.hash !== route || !newest) return;  // a later refresh draws the page
     show(...planPage(latest, automatic));
     await new Promise(resolve => requestAnimationFrame(() => {
       const next = options.anchor && document.getElementById(options.anchor);
@@ -596,14 +705,16 @@ function planPage(data, automatic) {
   if (plan.revision && plan.revision.at) parts.push(h("p", { class: "plan-stamp muted small" },
     "核对更新于 ", berlinStamp(plan.revision.at), "（柏林时间） · ", plan.revision.reason));
   if (day < today) parts.push(h("p", { class: "historical-note" }, `以下是 ${shortDate(day)} 的当日记录，正文中的“今天”“明天”按当时日期理解。`));
-  const renderNotice = item => {
+  const renderNotice = (item, index) => {
     const text = typeof item === "string" ? item : item && item.text;
-    return text ? h("div", { class: "plan-notice" }, h("span", { class: "dot" }), h("span", null, text), item.url ? external(item.url, "查看 ↗") : null) : null;
+    return text ? h("li", { class: "plan-notice" },
+      h("span", { class: "notice-num", "aria-hidden": "true" }, String(index + 1)),
+      h("span", { class: "notice-text" }, text, item.url ? [" ", external(item.url, "查看 ↗")] : null)) : null;
   };
   const notices = (plan.notices || []).filter(item => typeof item === "string" || item && item.text);
   if (notices.length) parts.push(h("section", { class: "plan-alerts", "aria-label": day < today ? "当日提醒记录" : "重要提醒" },
-    notices.slice(0, 2).map(renderNotice),
-    notices.length > 2 ? planDisclosure(`${day}/notices`, `展开其余提醒（${notices.length - 2} 条）`, notices.slice(2).map(renderNotice)) : null));
+    h("div", { class: "plan-alerts-head" }, h("h2", null, day < today ? "当日提醒" : "提醒"), h("span", { class: "muted small" }, `共 ${notices.length} 条`)),
+    h("ol", { class: "notice-ledger" }, notices.map(renderNotice))));
   const states = { [day]: { ...data.states } };
   const tasks = plan.tasks.map(t => ({ ...t, remaining: (derived.task_remaining || {})[day + "/" + t.id] }));
   if (isInventory || plan.kind === "inventory") return parts.concat(inventoryBody(plan, day, states[day], refreshPage));
@@ -637,9 +748,10 @@ function planPage(data, automatic) {
   const priority = planPriority(fresh, plan.priority_tasks || [], finished);
   if (day === today && priority.length) {
     parts.push(h("section", { class: "next-tasks", "aria-label": "建议先做" }, h("div", { class: "section-h" }, h("h2", null, "建议先做"),
-      h("span", null, "从原计划中选取")), priority.map(task => h("div", { class: "next-task " + courseClass(task.course_key) },
-      h("div", null, h("span", { class: "course" }, task.course), button(task.title, () => jumpToTask(day, task.id), "task-jump")),
-      h("span", { class: "muted small" }, minutesText(leftMinutes(task))), button("专注这项", () => focusOnTask(task, day), "btn tiny")))));
+      h("span", null, "从原计划中选取")),
+      h("div", { class: "list next-list" }, priority.map(task => h("div", { class: "next-task " + courseClass(task.course_key) },
+        h("div", null, h("span", { class: "course" }, task.course), button(task.title, () => jumpToTask(day, task.id), "task-jump")),
+        h("span", { class: "muted small" }, minutesText(leftMinutes(task))), button("专注这项", () => focusOnTask(task, day), "btn tiny"))))));
   }
   const main = h("div");
   const row = (task, rowDay = day, rowStates = states[day], feedback = data.feedback) => taskRow(task, rowDay, rowStates, refreshPage, STATE_LABELS, feedback && feedback[task.id]);
@@ -908,10 +1020,23 @@ function practiceBox(practice) {
     practice.folder_missing ? h("span", { class: "muted small" }, "练习文件夹缺失") : practice.folder ? button("打开文件夹", () => openFolder(practice.folder), "btn tiny") : null);
 }
 
+// Moodle calendar events (from the last check) go between the plan's own items by date and time;
+// the plan's order is kept otherwise, and undated plan items stay where the plan put them.
+function mergeUpcoming(planned, extra) {
+  const out = planned.slice();
+  for (const item of extra) {
+    const at = out.findIndex(u => u.date && (u.date > item.date || (u.date === item.date && (u.time || "") > item.time)));
+    out.splice(at < 0 ? out.length : at, 0, item);
+  }
+  return out;
+}
+
 function planAside(plan, today) {
   const aside = h("aside");
-  const upcoming = (plan.upcoming || []).filter(u => u && (u.date || u.date_text) && u.title);
-  if (upcoming.length) {
+  const calendar = plan.moodle_calendar || {};
+  const upcoming = mergeUpcoming((plan.upcoming || []).filter(u => u && (u.date || u.date_text) && u.title),
+    (calendar.items || []).filter(u => u && u.date && u.title));
+  if (upcoming.length || calendar.error) {
     const upcomingRow = item => {
       const { days, label } = upcomingTiming(item, today);
       return h("div", { class: "up " + courseClass(item.course_key) + (days !== null && days <= 7 && item.kind !== "registration" ? " soon" : "") },
@@ -923,6 +1048,8 @@ function planAside(plan, today) {
     const expired = upcoming.filter(item => upcomingTiming(item, today).days !== null && upcomingTiming(item, today).days < 0);
     aside.append(h("div", { class: "pcard" }, h("h3", null, "即将到来"), future.map(upcomingRow),
       !future.length ? h("p", { class: "muted small" }, "这份计划中没有未过期的近期事项。") : null,
+      calendar.checked_at ? h("p", { class: "muted small" }, `标「Moodle 日历」的来自 ${berlinStamp(calendar.checked_at)} 的检查。`) : null,
+      calendar.error ? h("p", { class: "muted small" }, calendar.error) : null,
       expired.length ? planDisclosure(`${plan.date}/expired`, `已过期事项（${expired.length} 项）`, expired.map(upcomingRow)) : null));
   }
   const progress = (plan.week_progress || []).filter(p => p && p.course);
@@ -1147,6 +1274,7 @@ async function focusCourses() {
     names.set(key, rest.join(" ") || entry.title || key);
     if (!entry.completed) active.push([key, names.get(key)]);
   }
+  active.sort((a, b) => a[1].localeCompare(b[1], "en", { sensitivity: "base", numeric: true }) || a[0].localeCompare(b[0]));
   for (const [key, name] of EXTRA_COURSES) { names.set(key, name); active.push([key, name]); }
   courseChoices = { names, active };
   return courseChoices;
@@ -1238,30 +1366,23 @@ function viewFocus() {
 
 function focusPage(picker) {
   const R = 92, CIRC = 2 * Math.PI * R;
+  const TICK_R = 82, TICK_STEP = 2 * Math.PI * TICK_R / 12, TICK_W = 1.6;
   const NS = "http://www.w3.org/2000/svg";
   const ring = document.createElementNS(NS, "svg");
   ring.setAttribute("viewBox", "0 0 200 200");
   ring.setAttribute("class", "ring");
   ring.setAttribute("aria-hidden", "true");
-  const circle = cls => {
+  const circle = (cls, r = R) => {
     const c = document.createElementNS(NS, "circle");
-    for (const [k, v] of Object.entries({ cx: 100, cy: 100, r: R, class: cls })) c.setAttribute(k, v);
+    for (const [k, v] of Object.entries({ cx: 100, cy: 100, r, class: cls })) c.setAttribute(k, v);
     ring.append(c);
     return c;
   };
-  // The progress arc runs moss green to lime, the one place besides bars where the gradient appears.
-  const defs = document.createElementNS(NS, "defs");
-  const grad = document.createElementNS(NS, "linearGradient");
-  for (const [k, v] of Object.entries({ id: "ring-grad", x1: "0", y1: "0", x2: "1", y2: "1" })) grad.setAttribute(k, v);
-  for (const [offset, color] of [["0", "var(--accent)"], ["1", "var(--lime)"]]) {
-    const stop = document.createElementNS(NS, "stop");
-    stop.setAttribute("offset", offset);
-    stop.style.stopColor = color;  // CSSOM, allowed by the page's CSP (a style attribute would not be)
-    grad.append(stop);
-  }
-  defs.append(grad);
-  ring.append(defs);
   circle("track");
+  const ticks = circle("ticks", TICK_R);
+  ticks.setAttribute("stroke-dasharray", `${TICK_W} ${(TICK_STEP - TICK_W).toFixed(4)}`);
+  ticks.setAttribute("stroke-dashoffset", String(TICK_W / 2));
+  ticks.setAttribute("transform", "rotate(-90 100 100)");
   const arc = circle("arc");
   arc.setAttribute("stroke-dasharray", String(CIRC));
   arc.setAttribute("transform", "rotate(-90 100 100)");
@@ -1287,10 +1408,13 @@ function focusPage(picker) {
 
   const goalBox = h("div");
   const records = h("div");
+  const pieBox = h("div");
+  let pieKey = "";
   const aside = h("aside", { class: "focus-aside" },
     h("div", { class: "pcard" }, h("h3", null, "今天"), goalBox),
     h("div", { class: "pcard" }, h("h3", null, "今天的记录"), records,
-      h("p", { class: "small" }, h("a", { href: "#/stats" }, "查看专注统计 →"))));
+      h("p", { class: "small" }, h("a", { href: "#/stats" }, "查看全部专注统计"))),
+    h("div", { class: "pcard focus-pie-card" }, h("h3", null, "今天专注占比"), pieBox));
 
   const shownMode = () => (timer.state.active ? timer.state.active.mode : timer.mode || timer.state.next_mode || "focus");
   const fullSeconds = mode => mode === "stopwatch" ? 0 : timer.state.settings[mode + "_minutes"] * 60;
@@ -1315,6 +1439,7 @@ function focusPage(picker) {
     card.dataset.run = a ? (a.paused ? "paused" : "running") : "idle";
     const live = a && !isBreak(a.mode) ? timerElapsed() : 0;
     renderGoal(goalBox, s, live);
+    pieKey = renderTodayPie(pieBox, s, live, courseChoices && courseChoices.names, pieKey);
   };
 
   const render = () => {
@@ -1374,6 +1499,7 @@ function focusPage(picker) {
         a ? "" : ` · 下一步：${MODE_NAMES[s.next_mode] || "专注"}`));
     records.replaceChildren(...(s.today.records.length ? s.today.records.map(r => recordLine(r, courseChoices && courseChoices.names))
       : [h("p", { class: "muted small" }, "还没有记录。")]));
+    pieKey = "";
     tickView();
   };
 
@@ -1411,6 +1537,116 @@ function renderGoal(box, state, live) {
     bar(state.today.pomodoros / goal.goal_pomodoros),
     h("div", { class: "goal-row" }, h("span", null, "专注时间"), h("b", null, `${durText(seconds)} / ${durText(goal.goal_minutes * 60)}`)),
     bar(seconds / (goal.goal_minutes * 60)));
+}
+
+const PIE_SLOTS = ["pie-c0", "pie-c1", "pie-c2", "pie-c3", "pie-c4", "pie-c5", "pie-c6", "pie-c7"];
+const PIE_CLASS_SLOT = { "c-iti": "pie-c0", "c-ds": "pie-c1", "c-an": "pie-c3", "c-ca": "pie-c4",
+                         "c-en": "pie-c5", "c-db": "pie-c6", "c-ai": "pie-c7" };
+
+function todayPieSlices(state, live, names) {
+  const records = state.today.records || [];
+  const rawSum = records.reduce((sum, r) => sum + (Number(r.focus_seconds) || 0), 0);
+  const crossCut = Math.max(0, rawSum - (Number(state.today.focus_seconds) || 0));
+  const groups = new Map();
+  const add = (task, sec) => {
+    if (sec <= 0) return;
+    const t = task || {};
+    const key = t.course_key ? "c:" + t.course_key : t.course ? "n:" + t.course : t.title ? "t:" + t.title : "none";
+    const label = t.course_key ? (names ? courseName(names, t.course_key, t.course) : (t.course || t.course_key))
+      : (t.course || t.title || "未选课程");
+    const hit = groups.get(key) || { key, courseKey: t.course_key || "", label, seconds: 0 };
+    hit.seconds += sec;
+    groups.set(key, hit);
+  };
+  records.forEach((r, idx) => {
+    const full = Number(r.focus_seconds) || 0;
+    const sec = idx === records.length - 1 ? Math.max(0, full - crossCut) : full;
+    add(r.task, sec);
+  });
+  const liveSec = Math.floor(Number(live) || 0);
+  if (liveSec > 0 && state.active && !isBreak(state.active.mode)) add(state.active.task, liveSec);
+  const slices = [...groups.values()].sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label));
+  const used = new Set();
+  slices.forEach((s, i) => {
+    const preferred = courseClass(s.courseKey);
+    const mapped = PIE_CLASS_SLOT[preferred];
+    if (preferred && !used.has(preferred) && (!mapped || !used.has(mapped))) {
+      s.cls = preferred;
+      used.add(preferred);
+      if (mapped) used.add(mapped);
+    } else {
+      const slot = PIE_SLOTS.find(c => !used.has(c)) || PIE_SLOTS[i % PIE_SLOTS.length];
+      s.cls = slot;
+      used.add(slot);
+    }
+  });
+  return slices;
+}
+
+function renderTodayPie(box, state, live, names, prevKey) {
+  const NS = "http://www.w3.org/2000/svg";
+  const liveSec = Math.floor(Number(live) || 0);
+  const total = (Number(state.today.focus_seconds) || 0) + liveSec;
+  const sig = `${state.today.date}|${state.today.records.length}|${state.today.focus_seconds}|${Math.floor(liveSec / 15)}|${names ? names.size : 0}`;
+  if (sig === prevKey) {
+    const totalEl = box.querySelector(".pie-total-val");
+    if (totalEl) totalEl.textContent = durText(total);
+    return prevKey;
+  }
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 140 140");
+  svg.setAttribute("class", "pie-svg");
+  svg.setAttribute("aria-hidden", "true");
+
+  if (total <= 0) {
+    const emptyCircle = document.createElementNS(NS, "circle");
+    for (const [k, v] of Object.entries({ cx: 70, cy: 70, r: 58, class: "pie-empty" })) emptyCircle.setAttribute(k, v);
+    svg.append(emptyCircle);
+    box.replaceChildren(h("div", { class: "focus-pie is-empty" },
+      h("div", { class: "pie-wrap" }, svg, h("span", { class: "pie-zero" }, "0%")),
+      h("div", { class: "pie-meta" },
+        h("div", { class: "pie-total" }, h("span", { class: "k" }, "今日共专注"), h("b", { class: "pie-total-val" }, "0 分钟")),
+        h("p", { class: "muted small" }, "开始专注后自动按课程统计占比。"))));
+    return sig;
+  }
+
+  const slices = todayPieSlices(state, liveSec, names);
+  const sliceSum = slices.reduce((sum, s) => sum + s.seconds, 0) || total;
+  const CX = 70, CY = 70, R = 62;
+  let angle = -Math.PI / 2;
+  for (const s of slices) {
+    const ratio = s.seconds / sliceSum;
+    const pctText = ratio * 100 < 1 ? "<1%" : `${Math.round(ratio * 100)}%`;
+    s.pctText = pctText;
+    s.tip = `${s.label} · ${durText(s.seconds)}（${pctText}）`;
+    if (slices.length === 1) {
+      const c = document.createElementNS(NS, "circle");
+      for (const [k, v] of Object.entries({ cx: CX, cy: CY, r: R, class: "pie-slice " + s.cls, "data-tip": s.tip })) c.setAttribute(k, v);
+      svg.append(c);
+    } else {
+      const next = angle + ratio * Math.PI * 2;
+      const x0 = (CX + R * Math.cos(angle)).toFixed(3), y0 = (CY + R * Math.sin(angle)).toFixed(3);
+      const x1 = (CX + R * Math.cos(next)).toFixed(3), y1 = (CY + R * Math.sin(next)).toFixed(3);
+      const large = next - angle > Math.PI ? 1 : 0;
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", `M ${CX} ${CY} L ${x0} ${y0} A ${R} ${R} 0 ${large} 1 ${x1} ${y1} Z`);
+      p.setAttribute("class", "pie-slice " + s.cls);
+      p.setAttribute("data-tip", s.tip);
+      svg.append(p);
+      angle = next;
+    }
+  }
+
+  box.replaceChildren(h("div", { class: "focus-pie" },
+    h("div", { class: "pie-wrap" }, svg),
+    h("div", { class: "pie-meta" },
+      h("div", { class: "pie-total" }, h("span", { class: "k" }, "今日共专注"), h("b", { class: "pie-total-val" }, durText(total))),
+      h("div", { class: "pie-legend" }, slices.map(s => h("div", { class: "pie-row", "data-tip": s.tip },
+        h("i", { class: "swatch " + s.cls }),
+        h("span", { class: "name" }, s.label),
+        h("span", { class: "dur" }, durText(s.seconds)),
+        h("b", { class: "pct" }, s.pctText)))))));
+  return sig;
 }
 
 function recordStatus(r) {
@@ -1599,8 +1835,7 @@ function viewStats(tab) {
   const tabs = h("div", { class: "tabs" }, [["overview", "概览", "#/stats"], ["history", "记录", "#/stats/history"]].map(([key, text, href]) =>
     h("button", { type: "button", class: key === tab ? "on" : "", onclick: () => { location.hash = href; } }, text)));
   const body = h("div");
-  show(h("h1", null, "专注统计"),
-    h("p", { class: "muted" }, "来自番茄钟和补录。暂停和休息不算专注；提前结束的番茄只记时长，不算完成的番茄。"), tabs, body);
+  show(pageHead("专注统计", null, "暂停和休息不算专注；提前结束的番茄只记实际时长，不算完成的番茄。"), tabs, body);
   if (tab === "history") historyView(body); else statsView(body);
 }
 
@@ -1637,10 +1872,10 @@ function statsView(body) {
     nav.append(from, "–", to, button("查看", () => { statsCustom = { start: from.value, end: to.value }; rerender(); }, "btn tiny"));
     statsCustom = { start: from.value, end: to.value };
   }
+  const query = statsPeriod === "custom"
+    ? `period=custom&start=${statsCustom.start}&end=${statsCustom.end}`
+    : `period=${statsPeriod}` + (statsAnchor ? "&date=" + statsAnchor : "");
   load(content, async () => {
-    const query = statsPeriod === "custom"
-      ? `period=custom&start=${statsCustom.start}&end=${statsCustom.end}`
-      : `period=${statsPeriod}` + (statsAnchor ? "&date=" + statsAnchor : "");
     const [data, choices] = await Promise.all([api("/focus/stats?" + query), focusCourses()]);
     if (statsPeriod !== "custom") {
       const isNow = data.start <= data.today && data.today <= data.end;
@@ -1651,7 +1886,7 @@ function statsView(body) {
         isNow ? null : button("回到现在", () => go(data.period, null), "btn tiny")]);
     }
     return statsBody(data, choices.names, go);
-  });
+  }, "stats:" + query);
 }
 
 function shiftDays(iso, days) { const d = localDay(iso); d.setDate(d.getDate() + days); return isoDate(d); }
@@ -1749,7 +1984,7 @@ async function historyView(body) {
   const refresh = () => {
     historyFilter = { start: from.value, end: to.value, course: course.value, q: q.value.trim() };
     const params = new URLSearchParams(Object.entries(historyFilter).filter(([, v]) => v));
-    load(list, async () => historyTable(await api("/focus/history?" + params), choices, refresh));
+    load(list, async () => historyTable(await api("/focus/history?" + params), choices, refresh), "focus-history:" + params);
   };
   q.addEventListener("keydown", e => { if (e.key === "Enter") refresh(); });
   const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: () => importRecords(file, refresh) });
@@ -1876,44 +2111,6 @@ async function importRecords(input, refresh) {
   } catch (e) { toast(e.message, true); }
 }
 
-// ---------------------------------------------------------------- page: deadlines
-
-let deadlineDays = 30;
-function viewDeadlines() {
-  const list = h("div");
-  const seg = h("div", { class: "seg" }, [7, 30, 90].map(days =>
-    h("button", { type: "button", class: days === deadlineDays ? "on" : "",
-      onclick: () => { deadlineDays = days; viewDeadlines(); } }, `${days} 天`)));
-  show(h("h1", null, "截止日期"),
-       h("p", { class: "muted" }, "Moodle 上所有课程里需要你处理的事项。"),
-       h("div", { class: "toolbar" }, seg), list);
-  load(list, async () => {
-    const events = await api("/deadlines?days=" + deadlineDays);
-    if (!events.length) return empty(`接下来 ${deadlineDays} 天没有待办的截止日期。`);
-    const names = await titlesByMoodleName();
-    const groups = new Map();
-    for (const event of events.slice().sort((a, b) => new Date(a.due) - new Date(b.due))) {
-      const date = new Date(event.due);
-      const key = dayLabel(date);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push([event, date]);
-    }
-    return [...groups].map(([label, items]) => h("div", { class: "day" },
-      h("div", { class: "day-head" }, label),
-      items.map(([event, date]) => {
-        const soon = date - new Date() < 48 * 3600000;
-        return h("div", { class: "card event" + (soon ? " soon" : "") },
-          h("div", { class: "time" }, timeLabel(date)),
-          h("div", { class: "body" },
-            h("div", { class: "name" }, event.name),
-            h("div", { class: "muted small" }, [names.get(event.course) || event.course, event.type ? typeName(event.type) : null]
-              .filter(Boolean).join(" · "))),
-          h("div", { class: "left" }, remaining(date)),
-          event.url ? external(event.url, "打开 ↗") : null);
-      })));
-  });
-}
-
 // ---------------------------------------------------------------- page: courses
 
 let courseWhich = "inprogress";
@@ -1923,7 +2120,7 @@ function viewCourses() {
   const seg = h("div", { class: "seg" }, Object.entries(names).map(([key, label]) =>
     h("button", { type: "button", class: key === courseWhich ? "on" : "",
       onclick: () => { courseWhich = key; viewCourses(); } }, label)));
-  show(h("h1", null, "课程"), h("div", { class: "toolbar" }, seg), grid);
+  show(pageHead("课程", null, null, seg), grid);
   load(grid, async () => {
     const courses = await courseList(courseWhich);
     if (!courses.length) return empty("这里没有课程。");
@@ -1968,9 +2165,9 @@ async function viewCourse(id, tab = "content") {
     tabs.append(h("button", { type: "button", class: key === tab ? "on" : "",
       onclick: () => { location.hash = `#/course/${id}/${key}`; } }, label));
   }
-  if (tab === "assignments") load(body, () => assignmentsView(id));
-  else if (tab === "artemis" && entry && entry.artemis_id) load(body, () => artemisView(entry.artemis_id));
-  else load(body, () => contentView(id));
+  if (tab === "assignments") load(body, () => assignmentsView(id), `course:${id}:assignments`);
+  else if (tab === "artemis" && entry && entry.artemis_id) load(body, () => artemisView(entry.artemis_id), `course:${id}:artemis`);
+  else load(body, () => contentView(id), `course:${id}:content`);
 }
 
 async function contentView(id) {
@@ -2222,24 +2419,22 @@ async function artemisCourseNames() {
   } catch (e) { return new Map(); }
 }
 
-async function viewExercises(courseId) {
-  const tabs = h("div", { class: "tabs ex-tabs" });
-  const body = h("div");
-  show(h("h1", null, "Artemis 练习"),
-       h("p", { class: "muted" }, "自己做完一道就勾上：勾选只记在这台电脑（学习计划文件夹的 Artemis练习.json），和 Artemis 的分数无关。",
-         "练习仓库要先在 Artemis 网页上点「Practice」开始才会有。"),
-       tabs, body);
-  let courses;
-  try {
-    courses = await api("/artemis/courses");
-  } catch (e) { body.replaceChildren(notice(e.message)); return; }
-  if (!courses.length) { body.replaceChildren(empty("Artemis 上没有课程。")); return; }
-  const names = await artemisCourseNames();
-  const current = courses.find(c => c.id === courseId) || courses[0];
-  append(tabs, courses.map(c => h("button", { type: "button", class: c.id === current.id ? "on" : "",
-    onclick: () => { location.hash = "#/artemis/" + c.id; } }, names.get(c.id) || c.title)));
-  const refresh = () => load(body, () => exerciseList(current.id));
-  refresh();
+function viewExercises(courseId) {
+  const holder = h("div");
+  show(pageHead("Artemis 练习", null,
+         "勾选只记在本机（Artemis练习.json），与平台得分无关；练习仓库需先在 Artemis 网页点击 Practice 创建。"),
+       holder);
+  load(holder, async () => {
+    const courses = await api("/artemis/courses");
+    if (!courses.length) return empty("Artemis 上没有课程。");
+    const names = await artemisCourseNames();
+    const current = courses.find(c => c.id === courseId) || courses[0];
+    const tabs = h("div", { class: "tabs ex-tabs" }, courses.map(c => h("button", { type: "button", class: c.id === current.id ? "on" : "",
+      onclick: () => { location.hash = "#/artemis/" + c.id; } }, names.get(c.id) || c.title)));
+    let list;  // one course failing keeps the tabs to the others
+    try { list = await exerciseList(current.id); } catch (e) { list = notice(e.message || String(e)); }
+    return [tabs, h("div", null, list)];
+  }, "artemis:" + (courseId ?? ""));
 }
 
 async function exerciseList(courseId) {
@@ -2283,7 +2478,7 @@ async function exerciseList(courseId) {
 
 function viewGrades() {
   const body = h("div");
-  show(h("h1", null, "成绩"), h("p", { class: "muted" }, "各门课在 Moodle 上的总成绩。正式成绩请到 TUMonline 查。"), body);
+  show(pageHead("成绩", "正式成绩请以 TUMonline 为准"), body);
   load(body, async () => {
     const rows = await api("/grades");
     if (!rows.length) return empty("还没有成绩。");
@@ -2292,7 +2487,7 @@ function viewGrades() {
       h("thead", null, h("tr", null, h("th", null, "课程"), h("th", null, "总成绩"))),
       h("tbody", null, rows.map(r => h("tr", null,
         h("td", null, titles.get(r.course_id) || r.course_name), h("td", { class: "num" }, r.grade || h("span", { class: "muted" }, "—")))))));
-  });
+  }, "grades");
 }
 
 // ---------------------------------------------------------------- page: sync
@@ -2305,8 +2500,8 @@ let syncBusy = false;
 
 async function viewSync(refresh = false) {
   const body = h("div");
-  show(h("h1", null, "同步中心"),
-       h("p", { class: "muted" }, "按课程对照表，把 Moodle 和 Artemis 上的资料同步到每门课的 Official 文件夹。先预览，确认后才下载；本地和线上保持一致：更新后的旧版和线上已删除的文件移到回收站，你改过（比如批注过）的文件会另存为「名字 (批注)」保留。"),
+  show(pageHead("同步中心", null,
+         "先预览、确认后才下载；线上更新或删除的旧文件移入回收站，本地批注修改过的文件另存为「名字 (批注)」保留。"),
        body);
   load(body, async () => {
     const map = await courseMap(refresh);
@@ -2461,10 +2656,9 @@ function boardStored(key, fallback) {
 }
 function boardStore(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* this page only */ } }
 
+const BOARD_COPY_KEY = "board-cache";
 function viewBoard() {
-  const holder = h("div");
-  show(holder);
-  load(holder, async () => boardPage(await api("/board")));
+  viewWithCopy(BOARD_COPY_KEY, "/board", boardPage, "课程清单");
 }
 
 function boardWhen(value) {
@@ -2473,10 +2667,36 @@ function boardWhen(value) {
   return `${date.getMonth() + 1}/${date.getDate()}（${WEEKDAYS[date.getDay()]}）${timeLabel(date)}`;
 }
 
+function boardTotals(courses) {
+  let done = 0, total = 0;
+  for (const c of courses) {
+    done += (c.stats?.slides?.done || 0) + (c.stats?.exercises?.done || 0);
+    total += (c.stats?.slides?.total || 0) + (c.stats?.exercises?.total || 0);
+  }
+  return { done, total, pct: total ? Math.round(done / total * 100) : 0 };
+}
+
 function boardPage(data) {
   let filter = boardStored(BOARD_FILTER_KEY, "open");
   if (!["open", "review", "new", "all"].includes(filter)) filter = "open";
   const list = h("div", { class: "board-courses" });
+  const heroPct = h("div", { class: "hero-pct" });
+  const heroSub = h("div", { class: "hero-sub" });
+  const heroFill = h("i");
+  const hero = h("section", { class: "board-hero", "aria-label": "课程总览" },
+    h("div", { class: "board-hero-copy" },
+      h("div", { class: "hero-kicker" },
+        h("span", { class: "hero-tag" }, `${data.courses.length} 门进行中`)),
+      h("div", { class: "hero-title-row" },
+        h("h1", null, "课程清单"),
+        h("details", { class: "help-pop" }, h("summary", null, "说明"),
+          h("p", null, "先做什么由你决定；做完点一下标上，记录只保存在本机。"))),
+      h("p", { class: "hero-lead" }, "先挑最重要的一门打开，课件、习题与近期考核节点集中在同一视角。")),
+    h("div", { class: "hero-meter" },
+      h("div", { class: "hero-meter-top" }, heroPct, h("span", { class: "hero-pct-lbl" }, "总进度")),
+      h("div", { class: "hero-bar" }, heroFill),
+      heroSub));
+
   const seg = h("div", { class: "seg", role: "group", "aria-label": "显示哪些" },
     [["open", "没做完"], ["review", "不会或模糊"], ["new", "本周新增"], ["all", "全部"]].map(([value, label]) =>
       h("button", { type: "button", class: value === filter ? "on" : "", "aria-pressed": String(value === filter),
@@ -2489,23 +2709,31 @@ function boardPage(data) {
           });
           draw();
         } }, label)));
-  function draw() { list.replaceChildren(...data.courses.map(course => boardCourse(course, filter, draw))); }
+  function draw() {
+    const totals = boardTotals(data.courses);
+    heroPct.textContent = `${totals.pct}%`;
+    heroSub.textContent = totals.total ? `已完成 ${totals.done} / ${totals.total} 项课件与习题` : "等待同步课件或习题";
+    heroFill.style.width = `${totals.pct}%`;
+    list.replaceChildren(...data.courses.map(course => boardCourse(course, filter, marked)));
+  }
+  // Marks change data in place; the kept copy follows, so coming back shows them at once.
+  function marked() { draw(); copyWrite(BOARD_COPY_KEY, data); }
   const setAll = open => { data.courses.forEach(c => boardStore(BOARD_OPEN_KEY + c.course_key, open ? "1" : "0")); draw(); };
   draw();
-  return [
-    h("h1", null, "课程清单"),
-    h("p", { class: "muted" }, "每门课的日期、课件和习题都列在这里，先做什么由你决定。做完的点一下标上，标记只存在这台电脑上。"),
-    data.warnings.map(text => notice(text, "info")),
-    boardUpcoming(data),
-    boardMissing(data),
+  const main = h("div", { class: "board-main-col" },
     h("div", { class: "toolbar" }, seg, h("span", { class: "grow" }),
       button("全部展开", () => setAll(true), "btn tiny"), button("全部收起", () => setAll(false), "btn tiny")),
-    data.courses.length ? list : empty("课程对照表里还没有进行中的课程。"),
-  ];
+    data.courses.length ? list : empty("课程对照表里还没有进行中的课程。"));
+  // The side column only holds the missed-date check now (近 14 天 was removed 2026-11-29); without
+  // candidates the course list takes the whole width.
+  const missing = boardMissing(data, () => stage.replaceWith(main));
+  const stage = missing ? h("div", { class: "board-stage" }, main,
+    h("aside", { class: "board-radar", "aria-label": "可能漏录的日期" }, missing)) : main;
+  return [hero, data.warnings.map(text => notice(text, "info")), stage];
 }
 
 // 漏录检查: dates the course pages or staff posts name that the check record lacks.
-function boardMissing(data) {
+function boardMissing(data, emptied) {
   const candidates = data.possibly_missing || [];
   if (!candidates.length) return null;
   const card = h("section", { class: "card board-missing" });
@@ -2525,7 +2753,8 @@ function boardMissing(data) {
         try {
           await api("/board/dismiss", { id: c.id });
           candidates.splice(candidates.indexOf(c), 1);
-          if (candidates.length) draw(); else card.remove();
+          copyWrite(BOARD_COPY_KEY, data);
+          if (candidates.length) draw(); else emptied();
         } catch (e) { ignore.disabled = false; toast(e.message, true); }
       }, "btn tiny");
       return h("div", { class: "board-date board-miss " + courseClass(c.course_key) },
@@ -2537,17 +2766,13 @@ function boardMissing(data) {
     }));
   };
   draw();
-  append(card, [h("h2", null, "可能漏录的日期", count),
-    h("p", { class: "muted small" }, "课程主页或老师、助教的公告里提到了这些日期，但检查记录里还没有，所以上面和各门课里都看不到。",
-      "下一次自动检查会核对原文，是考核就录入；你确定不是考核的，可以点「不是考核」。"), list]);
+  append(card, [
+    h("div", { class: "board-miss-head" },
+      h("h2", null, "可能漏录的日期", count),
+      h("details", { class: "help-pop" }, h("summary", null, "说明"),
+        h("p", null, "课程主页或老师、助教公告里提到了这些日期，但检查记录里还没有。下一次自动检查会核对原文，是考核就录入；确认不是考核的，点右侧「不是考核」。"))),
+    list]);
   return card;
-}
-
-function boardUpcoming(data) {
-  const rows = data.upcoming.map(item => boardDate(item, true));
-  return h("section", { class: "card board-upcoming" },
-    h("h2", null, `近 ${data.upcoming_days} 天`),
-    rows.length ? rows : h("p", { class: "muted" }, `未来 ${data.upcoming_days} 天没有截止、测验或报名。`));
 }
 
 // Exact time, only the day ("时间待定"), only the week ("那周"), or no date at all ("日期未定").
@@ -2570,14 +2795,13 @@ function boardItemLeft(item) {
   return remaining(new Date(item.due_at));
 }
 
-function boardDate(item, withCourse) {
+function boardDate(item) {
   const finished = item.completed === true || item.done === true;
   const soon = !finished && !item.undated && (item.date_only
     ? daysBetween(berlinDate(), item.date_only) <= 1 : new Date(item.due_at) - new Date() < 48 * 3600000);
   const vague = (item.date_only || item.undated) && item.raw_due;
-  return h("div", { class: "board-date " + courseClass(item.course_key) + (withCourse ? "" : " bare") + (finished ? " done" : "") + (soon ? " soon" : "") },
+  return h("div", { class: "board-date " + courseClass(item.course_key) + " bare" + (finished ? " done" : "") + (soon ? " soon" : "") },
     h("span", { class: "when" }, boardItemWhen(item)),
-    withCourse ? h("span", { class: "course" }, item.course || item.course_key) : null,
     h("span", { class: "what" }, external(item.url, item.title) || item.title,
       BOARD_KINDS[item.kind] ? chip(BOARD_KINDS[item.kind]) : null,
       (item.conflict || []).length > 1 ? chip("来源日期不一致", "warn") : null,
@@ -2592,6 +2816,11 @@ function boardCourse(course, filter, redraw) {
     : filter === "review" ? (row.points || []).some(p => p.state === "fuzzy" || p.state === "unknown") : row.new;
   const next = course.dates.find(d => d.completed !== true && d.done !== true && !d.undated);
   const { slides, exercises } = course.stats;
+  const courseDone = slides.done + exercises.done;
+  const courseTotal = slides.total + exercises.total;
+  const coursePct = courseTotal ? Math.round(courseDone / courseTotal * 100) : 0;
+  const miniFill = h("i");
+  miniFill.style.width = `${coursePct}%`;
   const changed = () => {
     course.stats.slides.done = course.slides.filter(r => r.done).length;
     course.stats.exercises.done = course.exercises.filter(r => r.done).length;
@@ -2610,15 +2839,21 @@ function boardCourse(course, filter, redraw) {
   for (const file of course.other) (groups[file.group] = groups[file.group] || []).push(file);
   const details = h("details", { class: "board-course " + courseClass(course.course_key), open: boardStored(key, "0") === "1" || null },
     h("summary", null,
-      h("span", { class: "board-name" }, course.name),
-      h("span", { class: "board-stats muted small" }, `课件 ${slides.done}/${slides.total} · 习题 ${exercises.done}/${exercises.total}`,
-        course.stats.points && course.stats.points.total ? " · 知识点 " + boardPointSummary(course.stats.points) : ""),
-      course.stats.new ? chip(`新 ${course.stats.new}`, "accent") : null,
+      h("span", { class: "board-head-main" },
+        h("span", { class: "board-name" }, course.name),
+        course.stats.new ? chip(`新 ${course.stats.new}`, "accent") : null),
+      h("span", { class: "board-metrics" },
+        h("span", { class: "board-metric" }, "课件 ", h("b", null, `${slides.done}/${slides.total}`)),
+        h("span", { class: "board-metric" }, "习题 ", h("b", null, `${exercises.done}/${exercises.total}`)),
+        course.stats.points && course.stats.points.total
+          ? h("span", { class: "board-metric" }, "知识点 ", h("b", null, boardPointSummary(course.stats.points))) : null,
+        h("span", { class: "mini-bar", title: `已完成 ${courseDone} / ${courseTotal} 项（${coursePct}%）` }, miniFill)),
       next ? h("span", { class: "board-next" }, `下一项：${boardItemWhen(next)} ${next.title}（${boardItemLeft(next)}）`) : null),
     h("div", { class: "board-body" },
-      course.dates.length ? h("section", { class: "board-section" }, h("h3", null, "日期"), course.dates.map(d => boardDate(d, false))) : null,
-      section("课件", course.slides.filter(shown), course.slides, "还没有同步到课件。"),
-      section("习题", course.exercises.filter(shown), course.exercises, "还没有同步到习题。"),
+      course.dates.length ? h("section", { class: "board-section" }, h("h3", null, "日期"), course.dates.map(d => boardDate(d))) : null,
+      h("div", { class: "board-split" },
+        section("课件", course.slides.filter(shown), course.slides, "还没有同步到课件。"),
+        section("习题", course.exercises.filter(shown), course.exercises, "还没有同步到习题。")),
       course.other.length ? h("details", { class: "board-other" }, h("summary", null, `其他资料（${course.other.length} 个文件）`),
         Object.entries(groups).map(([group, files]) => [
           h("h3", null, BOARD_OTHER_GROUPS[group] || group),
@@ -2667,7 +2902,7 @@ const POINT_STATES = [["known", "会"], ["fuzzy", "模糊"], ["unknown", "不会
 function boardPointSummary(counts) {
   const parts = [["known", "会"], ["fuzzy", "模糊"], ["unknown", "不会"], ["unmarked", "未标"]]
     .filter(([key]) => counts[key]).map(([key, label]) => `${label} ${counts[key]}`);
-  return parts.join(" · ");
+  return parts.join(" ");
 }
 function boardPoints(row, changed) {
   if (row.points === null) return h("div", { class: "board-points-todo muted small" }, "知识点待整理");
@@ -2709,14 +2944,17 @@ function boardPoints(row, changed) {
 function route() {
   const parts = (location.hash.replace(/^#\/?/, "") || "").split("/").filter(Boolean);
   const [page, arg, sub] = parts;
-  document.querySelectorAll(".sidebar a").forEach(a => {
+  document.querySelectorAll(".sidebar a[data-nav]").forEach(a => {
     const nav = a.dataset.nav;
     const on = nav === (page === "course" ? "courses" : page === "history" ? "plan" : page || "board");
     a.classList.toggle("active", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-    // On a phone the rail is a sideways strip: bring the current page's item into view.
-    const strip = a.parentElement;
-    if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = a.offsetLeft - (strip.clientWidth - a.offsetWidth) / 2;
+    // On narrow screens the rail is a sideways strip: bring the current page's item into view.
+    const strip = a.closest(".sidebar");
+    if (on && strip && strip.scrollWidth > strip.clientWidth) {
+      const aBox = a.getBoundingClientRect(), sBox = strip.getBoundingClientRect();
+      strip.scrollLeft += (aBox.left - sBox.left) - (sBox.width - aBox.width) / 2;
+    }
   });
   updateTopbar();
   $("#reader").hidden = true;
@@ -2728,8 +2966,8 @@ function route() {
     return;
   }
   if (!timer.state) timerCall("/focus").catch(() => null);  // the title and sidebar show a running timer everywhere
-  if (page === "deadlines") viewDeadlines();
-  else if (page === "focus") viewFocus();
+  if (page === "deadlines") { location.replace("#/history"); return; }  // the old 截止日期 page
+  if (page === "focus") viewFocus();
   else if (page === "stats") viewStats(arg === "history" ? "history" : "overview");
   else if (page === "plan" && /^\d{4}-\d{2}-\d{2}$/.test(arg || "")) viewPlan(arg);
   else if (page === "history" || page === "plan") viewPlan();
