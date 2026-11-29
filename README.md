@@ -1,32 +1,80 @@
 # TUM 学习小助理（tum-study-helper）
 
-让 AI 助手（Claude Code、Codex 等）帮你查看**自己的** TUM Moodle 和 Artemis：课程、课件、截止日期、成绩、作业状态、
-课程公告，并把每门课的课件自动整理到电脑上。另有一个只在本机运行的网页界面：今日学习计划（含即将到来的截止和考试）、番茄钟和专注统计、
-课程浏览、同步中心。
+把 TUM 的 **Moodle、Artemis 和 TUMonline** 接到你的 AI 助手（Claude Code、Codex 等）上，再配一个只在本机运行的学习面板：
+每门课的课件、习题和考核日期一页看清，课件自动下载并分好类，番茄钟记下你学了多久。
 
-> **English:** A personal, read-only helper for TUM Moodle and Artemis: an MCP server for AI assistants (Claude Code, Codex, …)
-> plus a local web UI. Logs in with your own TUM ID via SSO, keeps credentials in Windows Credential Manager, never submits
-> or posts anything. Windows 10/11 only; the UI and docs are in Chinese.
+> **English:** A personal, read-only study helper for TUM: an MCP server that lets AI assistants (Claude Code, Codex, …)
+> read your own Moodle, Artemis and TUMonline, plus a local web UI with a per-course checklist, automatic course-material
+> sync, a pomodoro timer and focus statistics. Logs in with your own TUM ID, keeps credentials in Windows Credential
+> Manager, never submits or posts anything. Windows 10/11 only; the UI and docs are in Chinese.
 
-非官方项目，与 TUM、Moodle、Artemis 的开发者均无关。只能看到你的账号本来就能看到的内容。
+非官方项目，与 TUM、Moodle、Artemis、TUMonline 的开发者均无关。只能看到你的账号本来就能看到的内容。
 
-## 能做什么
+![课程清单：每门课的考核日期、课件和习题，右侧是可能漏录的日期](docs/screenshots/course-board.png)
 
-| 你可以问 AI | 用到的功能 |
+## 功能一览
+
+### 课程清单（首页）
+
+每门课一块，展开后左边是**课件**（按讲次合并），右边是**习题**（按次数合并），上面是**考核日期**（测验、作业截止、考试，带倒计时）。
+每项可以标「做完」，老师传了新版本会提示；课件还能分成 2–4 个**知识点**，标「会 / 模糊 / 不会」。
+右侧「**可能漏录的日期**」会从课程主页和老师/助教的帖子里找出提到了、但还没记下的考核日期，提醒你核对。
+打开首页不登录、不联网，很快。
+
+### 课件自动整理
+
+同一门课 Moodle 和 Artemis 的文件合在一个 `Official` 文件夹，按 `Slides`、`Exercises`、`Exams`、`Other` 分类，不照搬网站上的层级。
+先预览会下载什么，确认后才下载；线上更新时换成新版、旧版移到回收站，你批注过的文件保留。网页「同步中心」可以一键同步所有课。
+
+### 番茄钟和专注统计
+
+| 番茄钟 | 专注统计 |
 |---|---|
-| “列出我这学期的课” | `list_courses`、`artemis_courses` |
+| ![番茄钟：选课程后开始专注，右侧是今天的记录和占比](docs/screenshots/pomodoro.png) | ![专注统计：每天、每小时、每门课的专注时间](docs/screenshots/focus-stats.png) |
+
+25/35/45/60 分钟或自定义时长，选好在学哪门课就开始；刷新页面、关标签页、电脑睡眠都不会丢计时。
+统计按日、周、月、年看专注时间、完成的番茄、一天中的专注时段、各课程用时、连续天数和热力图。
+
+### Artemis 练习
+
+![Artemis 练习：按发布周分组，自己勾选做完没有，一键复制仓库地址](docs/screenshots/artemis-exercises.png)
+
+按发布周分组列出每门 Artemis 课的练习，显示截止时间、是否计分和得分；自己勾选做完没有；练习模式和正式仓库的地址一键复制成 `git clone`。
+
+### 问 AI
+
+| 你可以问 | 用到的工具 |
+|---|---|
+| “列出我这学期的课” | `list_courses`、`artemis_courses`、`tumonline_courses` |
 | “看看数据库这门课有哪些资料和说明” | `list_activities`、`list_files`、`read_page` |
 | “未来两周有什么要交的？” | `upcoming_deadlines`、`assignments`、`artemis_exercises` |
-| “FoP 的 Artemis 公告里说监督练习怎么安排？” | `artemis_channels`、`artemis_posts` |
-| “查一下我的 Moodle 成绩” | `grades`（正式成绩在 TUMonline，不在这里） |
-| “我的正式成绩和下周的考试安排？” | `tumonline_grades`、`tumonline_calendar`（TUMonline 官方令牌接口，需先运行 `setup-tumonline` 并在 TUMonline 激活令牌） |
+| “FoP 的 Artemis 公告里说监督练习怎么安排？” | `artemis_channels`、`artemis_posts`（含老师和助教的回复） |
+| “我的正式成绩和下周的考试安排？” | `tumonline_grades`、`tumonline_calendar`（TUMonline 官方令牌接口） |
+| “查一下 Moodle 上的加分测验得分” | `grades`（只有各课在 Moodle 里记的分数） |
 | “先预览，再把离散结构的课件同步到电脑上” | `sync_course`、`artemis_sync`（默认只预览） |
 
-- **本机网页界面**：双击桌面图标打开，不用 AI 也能看近期截止和考试、浏览课程、一键同步所有课、看每门课要学的课件和习题（课程清单）、用番茄钟。
-- **课件自动整理**：同一门课 Moodle 和 Artemis 的文件合在一起，按 `Slides`、`Exercises`、`Exams`、`Other` 分类；
-  线上更新时换成新版，旧版移到回收站，你改过（批注过）的文件保留。
-- **进阶（可选）**：每晚 23:30 由 AI 自动生成第二天的学习计划和 Java 练习题；在 ChatGPT 网页版只读使用；
-  经 Tailscale 在 Mac/iPad 上打开网页界面；浏览器油猴脚本让 Moodle 保持登录。
+一共 20 个工具，全部只读（下载和同步只写你的电脑）。课程名称写一部分、简称或编号都行。
+
+### 其他
+
+- **浅色 / 深色**两套主题，右上角切换。
+- **历史计划**：保留每天的学习计划和打勾记录，「即将到来」里合并了 Moodle 日历里的截止。
+- **课程**、**成绩**页：不用 AI 也能浏览课程内容、看 Moodle 成绩。
+
+<details>
+<summary>深色模式截图</summary>
+
+![课程清单的深色模式](docs/screenshots/course-board-dark.png)
+
+</details>
+
+### 进阶（都可选）
+
+- **每晚学习计划**：每晚 23:30 由 Claude / Codex 定时任务同步课件、读公告、出 Java 练习题，生成第二天的计划；白天还可以再检查一次截止日期。
+  见 [docs/nightly-plan/](docs/nightly-plan/README.md)。
+- **ChatGPT 只读**：通过 OpenAI 官方安全隧道在 ChatGPT 网页版里查询，只开放查看类工具。
+- **在 Mac / iPad 上打开**：经 Tailscale 访问 Windows 上的面板，只放行你自己的账号。
+- **Moodle 保持登录**：油猴脚本 `tum-moodle-keepalive.user.js`。
 
 完整用法见 [docs/USAGE.md](docs/USAGE.md)。
 
@@ -49,7 +97,7 @@ uv pip install -r requirements.txt
 .\.venv\Scripts\python.exe -I .\tum_moodle_auto.py test
 ```
 
-然后连接 AI、写课程对照表、创建桌面快捷方式，详见 **[docs/INSTALL.md](docs/INSTALL.md)**。
+然后连接 AI、写课程对照表、创建桌面快捷方式，需要的话再开通 TUMonline（`setup-tumonline`），详见 **[docs/INSTALL.md](docs/INSTALL.md)**。
 
 ### 方式二：让 Claude Code / Codex 帮你装
 
@@ -88,7 +136,8 @@ D:\TUM\                      ← 学习根目录（可以是任何文件夹）
 
 - **只读**：不交作业、不发帖、不报名、不改任何网站设置。
 - 账号、密码和（可选的）TOTP 种子只存在 **Windows 凭据管理器**；登录会话只在内存里，不写文件、不进日志，错误信息会遮住会话值。
-- 程序只连接 `www.moodle.tum.de`、登录用的 `login.tum.de` 和 `tumidp.lrz.de`，以及 `artemis.tum.de`；网页里其他网站的链接会被拒绝。
+- 程序只连接 `www.moodle.tum.de`、登录用的 `login.tum.de` 和 `tumidp.lrz.de`、`artemis.tum.de`，以及 TUMonline 令牌接口
+  （`campus.tum.de` 上几个只读的 `wbservicesbasic` 函数，不用密码，令牌也存在凭据管理器）；网页里其他网站的链接会被拒绝。
 - 登录被拒绝时立即停止，不会反复尝试（避免账号被锁）。
 - 下载永不覆盖已有文件；本机网页界面只监听 `127.0.0.1`，每次启动换新的访问令牌。
 - AI 会看到你让它查的课程内容和成绩；课程页面和论坛里的文字只当资料，AI 不应执行其中的指令。

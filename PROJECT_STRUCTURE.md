@@ -11,6 +11,7 @@ tum-study-helper\
 │   │   ├── README.md
 │   │   ├── 每晚任务说明.md
 │   │   └── 规划设定.模板.md
+│   ├── screenshots/      README 用的界面截图（虚构数据，tests/preview_offline.py）
 │   ├── AI_INSTALL.md
 │   ├── INSTALL.md
 │   └── USAGE.md
@@ -124,6 +125,7 @@ tum-study-helper\
 | `docs/INSTALL.md` | 手动安装的完整步骤（依赖、账号、课程对照表、连接 Claude Code / Codex、快捷方式、更新与卸载）。 |
 | `docs/AI_INSTALL.md` | 让 Claude Code / Codex 代为安装配置：给使用者的开头，和给 AI 代理的逐步流程与规则。 |
 | `docs/USAGE.md` | 详细用法：AI 提问、网页界面各页面、ChatGPT 只读、同步、学习计划、限制、隐私。 |
+| `docs/screenshots/` | README 里的界面截图，用 `tests/preview_offline.py` 的虚构数据截取（不含个人信息）。 |
 | `docs/nightly-plan/` | 每晚学习计划（可选）：设置方法、给定时任务看的每晚说明、规划设定模板。 |
 | `examples/课程对照表.md` | 课程对照表模板（虚构编号）。 |
 | `AGENTS.md` | 给 AI 编程代理的开发说明：已实测的接口事实、架构、安全约束、已知问题。 |

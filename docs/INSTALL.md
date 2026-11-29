@@ -63,6 +63,24 @@ uv pip install -r requirements.txt
 
 分别显示 Moodle、Artemis 上能看到几门课。登录被拒绝时小助理会直接停止，不会反复尝试；先确认账号密码，再重新运行 `setup`。
 
+### 可选：开通 TUMonline（课表、考试时间、正式成绩）
+
+TUMonline 用官方的令牌接口，不用密码、也不会因为闲置被登出。申请一次：
+
+```powershell
+.\.venv\Scripts\python.exe -I .\tum_moodle_auto.py setup-tumonline
+```
+
+令牌直接存进凭据管理器，TUMonline 会给你发一封邮件。然后登录 [TUMonline](https://campus.tum.de) → 右上角头像 →
+「令牌管理」（Token-Management），把「TUM Study Helper」设为已激活，并勾选日历（Kalender）、我的课程（Veranstaltungen eigene）、
+成绩（Noten）三项权限。检查（只显示条数）：
+
+```powershell
+.\.venv\Scripts\python.exe -I .\tum_moodle_auto.py test-tumonline
+```
+
+考试和课程的报名、退选期限不在这个接口里，仍要在 TUMonline 网页上看。
+
 ## 4. 写课程对照表
 
 把模板复制到学习根目录：

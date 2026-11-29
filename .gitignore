@@ -14,3 +14,6 @@ ui.log
 # Your own notes for AI agents (personal schedule, paths, accounts); see AGENTS.md.
 AGENTS.local.md
 CLAUDE.local.md
+
+# Screenshots and snapshots written by the Playwright MCP browser tool.
+.playwright-mcp/
