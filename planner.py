@@ -145,6 +145,30 @@ def load_plan(root, day: str) -> dict | None:
     data = _read_json(Path(root) / PLAN_DIR / f"{valid_date(day)}.json", "计划文件")
     if data is None:
         return None
+    return _checked_plan(data, day)
+
+
+def _plan_json(data: bytes):
+    return json.loads(data.decode("utf-8"))
+
+
+def _plan_snapshot(root, day: str) -> dict | None:
+    """Like load_plan, but shared between calls while the file is unchanged: read only, never modify.
+
+    The plan page walks every plan file several times per request (calendar, ledger,
+    carried resources); load_plan stays a fresh copy for callers that change it.
+    """
+    path = Path(root) / PLAN_DIR / f"{valid_date(day)}.json"
+    try:
+        data = sibling("file_cache").read(path, _plan_json)
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise PlanError(f"计划文件无法读取或已损坏：{path.name}")
+    return _checked_plan(data, day)
+
+
+def _checked_plan(data, day: str) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
         raise PlanError(f"计划文件格式不认识：{day}.json")
     if type(data.get('version', 1)) is not int or data.get('version', 1) not in (1, 2):
@@ -298,6 +322,12 @@ def view(root, day: str | None = None, today: Date | None = None) -> dict:
                                   "states": {t["id"]: states[t["id"]] for t in open_tasks if t["id"] in states},
                                   "feedback": _feedback(progress, before[-1]),
                                   "inventory": previous_plan.get("kind") == "inventory"}
+    # The page looks up only the tasks it shows. The whole ledger (every copy of every
+    # past plan) made up most of the response; derived() itself still returns all of it.
+    shown = {day} | ({result["previous"]["date"]} if result["previous"] else set())
+    remaining = result["derived"]["task_remaining"]
+    result["derived"]["task_remaining"] = {key: value for key, value in remaining.items()
+                                           if key.split("/", 1)[0] in shown}
     return sibling('planner_presentation').decorate(root, result, sys.modules[__name__])
 
 
@@ -308,7 +338,7 @@ def calendar(root, dates, progress) -> list[dict]:
     """
     entries = []
     for day in dates:
-        plan = load_plan(root, day)
+        plan = _plan_snapshot(root, day)
         states = _day_states(progress, day)
         title = plan.get("title")
         scheduled = [task for task in plan['tasks'] if not task.get('auto_carry')]
@@ -368,7 +398,7 @@ def _ledger(root, progress=None):
     """Fixed root budgets plus union of completed effort intervals. No state machine."""
     records, groups = {}, {}
     for day in plan_dates(root):
-        for task in load_plan(root, day)["tasks"]:
+        for task in _plan_snapshot(root, day)["tasks"]:
             if task.get("section") != "research":
                 records[f"{day}/{task['id']}"] = (day, task)
     progress = progress or load_progress(root)
@@ -518,7 +548,7 @@ def carry_forward(root, day, plan, *, progress=None):
             links = [link for link in task.get("links") or [] if isinstance(link, dict)
                      and isinstance(link.get("url"), str) and link["url"].startswith("https://")]
             if links:
-                copy["links"] = links
+                copy["links"] = json.loads(json.dumps(links))  # the ledger's tasks are shared snapshots
             added.append(copy)
     added.sort(key=lambda copy: (copy["kind"] not in URGENT_KINDS, copy["debt_from"], copy["id"]))
     plan["tasks"].extend(added)
@@ -553,7 +583,7 @@ def derived(root, day, *, progress=None):
         if not monday.isoformat() <= plan_day <= sunday.isoformat():
             continue
         states = _day_states(progress, plan_day)
-        for task in load_plan(root, plan_day)["tasks"]:
+        for task in _plan_snapshot(root, plan_day)["tasks"]:
             if task.get('section') == 'research':
                 research_minutes += (task.get('minutes') or 0) * {'done': 1, 'half': .5}.get(states.get(task['id']), 0)
     rows = []

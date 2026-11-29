@@ -18,6 +18,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_cache
 from local_lock import directory_lock
 
 INDEX = "材料索引.json"
@@ -63,12 +64,23 @@ def _stamp():
 
 
 def _read(root):
+    """A fresh copy of the validated index; validation is skipped while the file is unchanged."""
     path = Path(root) / INDEX
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        text = file_cache.read(path, _validated_text)
     except FileNotFoundError:
         return {"version": 1, "items": {}, "sources": {}}
-    except (ValueError, UnicodeError, OSError):
+    except OSError:
+        raise MaterialError("材料索引损坏，已停止写入。") from None
+    return json.loads(text)
+
+
+def _validated_text(data: bytes) -> str:
+    """The index text once it passed every check (immutable, so the cache can share it)."""
+    try:
+        text = data.decode("utf-8")
+        value = json.loads(text)
+    except (ValueError, UnicodeError):
         raise MaterialError("材料索引损坏，已停止写入。") from None
     if not isinstance(value, dict) or value.get("version") != 1 or not isinstance(value.get("items"), dict):
         raise MaterialError("材料索引格式不认识，已停止写入。")
@@ -96,7 +108,11 @@ def _read(root):
         _url(item.get("url"), item["source"])
     if _leaks(json.dumps(value, ensure_ascii=False)):
         raise MaterialError("材料索引包含登录信息，已停止读取。")
-    return value
+    return text
+
+
+def _plan_json(data: bytes):
+    return json.loads(data.decode("utf-8"))
 
 
 def _write(root, data):
@@ -350,7 +366,7 @@ def _reconcile(data, root):
     """Published plans are authoritative even if the process died before ack."""
     for path in sorted((Path(root) / "计划").glob("????-??-??.json")):
         try:
-            plan = json.loads(path.read_text(encoding="utf-8"))
+            plan = file_cache.read(path, _plan_json)  # shared: only read here
         except (ValueError, OSError):
             continue
         if not isinstance(plan, dict) or not isinstance(plan.get("tasks"), list):

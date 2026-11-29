@@ -178,6 +178,15 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(planner.PlanError):
                 planner.set_state(self.root, '2026-10-22', 'root', None, actual_minutes=value)
 
+    def test_view_sends_remaining_time_only_for_the_shown_plans(self):
+        self.plan('2026-10-20', [task('old')])
+        self.plan('2026-10-22', [task('root')])
+        self.plan('2026-10-23', [task('today', 60)])
+        view = planner.view(self.root, '2026-10-23')
+        self.assertEqual(view['previous']['date'], '2026-10-22')
+        self.assertEqual(set(view['derived']['task_remaining']), {'2026-10-22/root', '2026-10-23/today'})
+        self.assertIn('2026-10-20/old', planner.derived(self.root, '2026-10-23')['task_remaining'])
+
     def test_derived_values_update_without_rewriting_plan(self):
         self.plan('2026-10-22', [task()])
         self.plan('2026-10-23', [task('research', 120, section='research', course_key='research', required=False)])
