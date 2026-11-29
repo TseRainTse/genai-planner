@@ -1,6 +1,7 @@
 """Preview the real UI against fictional temporary plans. Never logs in.
 
-python -I -B tests/preview_offline.py [--port 48123]
+python -I -B tests/preview_offline.py [--port 48123] [--today-plan] [--stress [--interrupted]]
+The README screenshots (docs/screenshots/) are taken with --today-plan at 1440×900.
 Close with Ctrl+C; all progress changes are confined to the system temp folder.
 """
 from pathlib import Path
@@ -245,11 +246,69 @@ def focus_demo(case):
     case.planner_dir.joinpath(focus.FILE).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
+def today_plan(case):
+    """A fictional plan for today and yesterday, some ticks and a Moodle calendar event (README screenshots)."""
+    import planner
+    now = planner.berlin_now()
+    day = lambda offset: (now.date() + timedelta(days=offset)).isoformat()
+    zone = now.strftime("%z")
+    zone = f"{zone[:3]}:{zone[3:]}"
+    moodle = "https://www.moodle.tum.de/mod/resource/view.php?id="
+    def task(id, key, course, kind, minutes, title, detail, **extra):
+        return {"id": id, "section": "course", "course": course, "course_key": key, "kind": kind, "required": True,
+                "origin": "new", "minutes": minutes, "title": title, "detail": detail, **extra}
+    yesterday = [
+        task("ds-lec5", "INHN0004", "Pretend Discrete Structures", "lecture", 60, "第 5 讲：关系与等价类",
+             "读讲义第 1–24 页，自己写出等价类的三个例子。", links=[{"text": "课件", "url": moodle + "11"}]),
+        task("db-sheet4", "INHN0011", "Pretend Databases", "exercise", 70, "习题 4：关系代数",
+             "做第 1–3 题，第 3 题画出查询树。", links=[{"text": "习题", "url": moodle + "12"}]),
+    ]
+    tasks = [
+        task("an-test2", "INHN0014", "Pretend Analysis", "test_prep", 90, "复习第 3 章：级数收敛判别",
+             "重做讲义例 3.2–3.8，限时完成往年测验第 2 题。", tags=[{"text": "测验 2 还有 3 天", "hot": True}],
+             due_at=f"{day(3)}T12:15:00{zone}"),
+        task("fop-h05", "INHN0002", "Pretend Programming", "deadline", 60, "H05E01：库存管理（Artemis）",
+             "先写测试再实现；提交前跑一遍全部测试。", tags=["计分作业"], due_at=f"{day(1)}T23:59:00{zone}",
+             links=[{"text": "Artemis", "url": "https://artemis.tum.de/courses/901/exercises/9101"}]),
+        task("ds-sheet5", "INHN0004", "Pretend Discrete Structures", "exercise", 75, "Tutorial 5 第 1–4 题",
+             "第 4 题写出完整的归纳证明。", links=[{"text": "习题", "url": moodle + "13"}]),
+        task("db-lec6", "INHN0011", "Pretend Databases", "lecture", 50, "第 6 讲：SQL 连接与分组",
+             "读课件第 1–30 页，在示例库里跑通 4 条查询。", links=[{"text": "课件", "url": moodle + "14"}]),
+        task("in-lec7", "INHN0001", "Pretend Informatics", "lecture", 45, "第 7 讲：递归与归纳",
+             "看完讲座录像，整理递归三要素。"),
+        {"id": "research-1", "section": "research", "course": "科研", "course_key": "research", "kind": "research",
+         "required": False, "origin": "new", "minutes": 120, "title": "读论文并整理笔记"},
+    ]
+    upcoming = [
+        {"date": day(3), "time": "12:15", "course": "Pretend Analysis", "course_key": "INHN0014", "title": "测验 2",
+         "note": "计入加分", "kind": "test"},
+        {"date": day(9), "course": "Pretend Discrete Structures", "course_key": "INHN0004", "title": "短测 2", "kind": "test"},
+        {"date": day(16), "course": "Pretend Databases", "course_key": "INHN0011", "title": "期末考试报名截止", "kind": "registration"},
+    ]
+    base = {"version": 1, "targets": {"course_hours": "6–8", "research_hours": 2},
+            "sources": [{"name": "Moodle", "ok": True}, {"name": "Artemis", "ok": True}, {"name": "TUMonline", "ok": True}]}
+    plans = case.planner_dir / "计划"
+    for date, rows, extra in [(day(-1), yesterday, {}), (day(0), tasks, {"upcoming": upcoming, "notices": [
+            {"text": "离散结构：老师在论坛确认短测 2 的范围是第 1–5 讲。", "url": "https://www.moodle.tum.de/mod/forum/discuss.php?d=92"}]})]:
+        planner._write_json(plans / f"{date}.json", {**base, "date": date, "generated_at": f"{day(-1)}T23:34:00{zone}",
+                                                     "tasks": rows, **extra})
+    at = now.isoformat(timespec="seconds")
+    progress = {"version": 1, "days": {day(-1): {"ds-lec5": {"state": "done", "at": at}},
+                                       day(0): {"fop-h05": {"state": "done", "at": at}, "db-lec6": {"state": "half", "at": at}}}}
+    planner._write_json(case.planner_dir / "进度.json", progress)
+    runs = sorted((case.planner_dir / "检查").iterdir(), reverse=True)
+    if runs:  # board_demo made a finished check run; give it a Moodle calendar event
+        planner._write_json(runs[0] / "deadlines.json", [
+            {"name": "Lab report 3 due", "course": "Pretend Physics (IMG0002)", "due": f"{day(5)}T18:00:00{zone}",
+             "url": "https://www.moodle.tum.de/mod/assign/view.php?id=93", "type": "assign"}])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=fixture.PORT)
     parser.add_argument('--stress', action='store_true', help='85 tasks including 73 carried tasks, in temp files only')
     parser.add_argument('--interrupted', action='store_true', help='With --stress: missing today, stale receipt, unpublished draft')
+    parser.add_argument('--today-plan', action='store_true', help='A fictional plan for today and yesterday (README screenshots)')
     args = parser.parse_args()
     if args.interrupted and not args.stress:
         parser.error('--interrupted requires --stress')
@@ -258,6 +317,8 @@ def main():
     artemis_demo(case)
     board_demo(case)
     focus_demo(case)
+    if args.today_plan:
+        today_plan(case)
     if args.stress:
         stress_plan(case)
     if args.interrupted:

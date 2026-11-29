@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "src"
 SPEC = importlib.util.spec_from_file_location("moodle_assign", ROOT / "moodle_assign.py")
 assign = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(assign)

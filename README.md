@@ -55,10 +55,17 @@
 
 一共 20 个工具，全部只读（下载和同步只写你的电脑）。课程名称写一部分、简称或编号都行。
 
+### 学习计划
+
+![学习计划：当天安排、建议先做、各门课的任务和即将到来的截止与测验](docs/screenshots/history-plan.png)
+
+开启[每晚学习计划](docs/nightly-plan/README.md)后，AI 每晚排好第二天每门课要做的事（看哪几页课件、做哪几道题、多长时间），
+你在页面上勾「完成 / 一半 / 没做」，没做完的自动顺延，欠账和本周进度实时更新。右侧「即将到来」按天数倒数近期的测验和截止，
+也合并了 Moodle 日历里的事项。以前每天的计划和打勾记录都保留在「历史计划」里。
+
 ### 其他
 
 - **浅色 / 深色**两套主题，右上角切换。
-- **历史计划**：保留每天的学习计划和打勾记录，「即将到来」里合并了 Moodle 日历里的截止。
 - **课程**、**成绩**页：不用 AI 也能浏览课程内容、看 Moodle 成绩。
 
 <details>
@@ -74,7 +81,7 @@
   见 [docs/nightly-plan/](docs/nightly-plan/README.md)。
 - **ChatGPT 只读**：通过 OpenAI 官方安全隧道在 ChatGPT 网页版里查询，只开放查看类工具。
 - **在 Mac / iPad 上打开**：经 Tailscale 访问 Windows 上的面板，只放行你自己的账号。
-- **Moodle 保持登录**：油猴脚本 `tum-moodle-keepalive.user.js`。
+- **Moodle 保持登录**：油猴脚本 `extras/tum-moodle-keepalive.user.js`。
 
 完整用法见 [docs/USAGE.md](docs/USAGE.md)。
 
@@ -151,6 +158,22 @@ D:\TUM\                      ← 学习根目录（可以是任何文件夹）
 - **macOS / Linux**：暂不支持（下载、同步、凭据和快捷方式依赖 Windows）。
 
 ## 开发
+
+```text
+tum-study-helper/
+├── src/            程序代码（Moodle/Artemis/TUMonline 客户端、MCP 工具、同步、计划、网页后端）
+├── web/            网页界面（原生 HTML/CSS/JS，无外部资源）
+├── tests/          离线测试和虚构样例；preview_offline.py 用虚构数据预览网页
+├── docs/           安装、用法、每晚计划、设计规范、截图
+├── examples/       课程对照表模板
+├── extras/         油猴脚本
+├── tum_moodle_auto.py   入口：所有命令（setup、test、mcp、ui……）
+├── planner.py · practice.py · study_check.py   入口：每晚任务用的命令
+└── moodle-ui.bat · chatgpt-bridge.bat          双击启动
+```
+
+根目录的四个 `.py` 只是入口，代码都在 `src/`；快捷方式、MCP 配置和定时任务都按这几个文件名调用。完整清单见
+[docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md)。
 
 给 AI 编程代理的开发说明在 [AGENTS.md](AGENTS.md)（Claude Code 通过 `CLAUDE.md` 读取它）：已实测的接口事实、架构、安全规则、
 已知问题。个人的路径、账号、流程写在自己的 `AGENTS.local.md`（不进仓库）。

@@ -14,7 +14,7 @@ import keyring
 
 
 sys.dont_write_bytecode = True
-SCRIPT = Path(__file__).resolve().parents[1] / "moodle_render.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "src" / "moodle_render.py"
 SPEC = importlib.util.spec_from_file_location("moodle_render", SCRIPT)
 render = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(render)

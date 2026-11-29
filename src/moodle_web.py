@@ -48,7 +48,7 @@ import course_map
 import focus
 import planner
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
+WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 ARTEMIS_PREFIX = "https://artemis.tum.de/"
 COURSE_LISTS = ("inprogress", "past", "future", "all")
 SECURITY_HEADERS = {
@@ -593,7 +593,8 @@ class AliveApp:
             self.presence.leave()
 
 
-CODE_DIR = Path(__file__).resolve().parent
+CODE_DIR = Path(__file__).resolve().parent  # src/: a change here restarts the app
+PROJECT_DIR = CODE_DIR.parent  # entry points, web/
 BOOT_ID = secrets.token_hex(8)  # changes with every start, so an open page sees a restart
 
 
@@ -730,7 +731,7 @@ def wait_for_port(port: int, seconds: float) -> bool:
 def relaunch(port: int, token: str):
     """Start a fresh copy with the same command line; it takes over the port and token."""
     env = dict(os.environ, **{RESUME_ENV: f"{port}:{token}"})
-    subprocess.Popen([sys.executable, *sys.orig_argv[1:]], env=env, cwd=str(CODE_DIR), close_fds=True,
+    subprocess.Popen([sys.executable, *sys.orig_argv[1:]], env=env, cwd=str(PROJECT_DIR), close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

@@ -139,7 +139,7 @@ codex mcp list
 |---|---|
 | 每晚学习计划 | 每晚 23:30 由 Claude / Codex 定时任务生成第二天的计划和 Java 练习题：[nightly-plan/README.md](nightly-plan/README.md) |
 | ChatGPT 只读 | 通过 OpenAI 官方安全隧道在 ChatGPT 网页版里只读查询：[USAGE.md](USAGE.md)「在 ChatGPT 网页版里用」 |
-| Moodle 保持登录 | 把 `tum-moodle-keepalive.user.js` 装进 Tampermonkey 等油猴扩展，Moodle 标签页开着时不会 8 小时后被登出 |
+| Moodle 保持登录 | 把 `extras/tum-moodle-keepalive.user.js` 装进 Tampermonkey 等油猴扩展，Moodle 标签页开着时不会 8 小时后被登出 |
 
 ## 更新
 

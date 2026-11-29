@@ -153,4 +153,4 @@ TOTP、TUM ID 以外的账号信息或任何令牌。已存在就只追加。
 
 - 每晚学习计划：`docs/nightly-plan/README.md`（需要定时任务，配置较多，使用者想要时再做）；
 - ChatGPT 只读：`docs/USAGE.md`「在 ChatGPT 网页版里用」；
-- Moodle 保持登录的油猴脚本 `tum-moodle-keepalive.user.js`。
+- Moodle 保持登录的油猴脚本 `extras/tum-moodle-keepalive.user.js`。

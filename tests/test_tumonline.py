@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
 
-SCRIPT = Path(__file__).resolve().parents[1] / "tum_moodle_auto.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "src" / "tum_moodle_auto.py"
 SPEC = importlib.util.spec_from_file_location("tum_moodle_auto", SCRIPT)
 app = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = app

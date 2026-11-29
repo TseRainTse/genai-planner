@@ -28,7 +28,7 @@ notepad ..\Planner\规划设定.md
 `..\Planner\规划设定.md`，每天学 X 小时，比例……”。检查能否读取：
 
 ```powershell
-.\.venv\Scripts\python.exe -I -B -c "import sys; sys.path.insert(0, '.'); import planner, study_settings; s = study_settings.load_settings(planner.DEFAULT_DIR / '规划设定.md'); print(len(s['courses']), 'courses OK')"
+.\.venv\Scripts\python.exe -I -B -c "import sys; sys.path.insert(0, 'src'); import planner, study_settings; s = study_settings.load_settings(planner.DEFAULT_DIR / '规划设定.md'); print(len(s['courses']), 'courses OK')"
 ```
 
 显示课程数就说明设定可读（只读，不写任何文件）；报错会说明哪张表写得不对。

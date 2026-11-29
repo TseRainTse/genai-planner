@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location(
-    "tum_moodle_auto", Path(__file__).resolve().parents[1] / "tum_moodle_auto.py")
+    "tum_moodle_auto", Path(__file__).resolve().parents[1] / "src" / "tum_moodle_auto.py")
 app = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = app
 SPEC.loader.exec_module(app)

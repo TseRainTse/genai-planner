@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location(
-    "moodle_sync", Path(__file__).resolve().parents[1] / "moodle_sync.py")
+    "moodle_sync", Path(__file__).resolve().parents[1] / "src" / "moodle_sync.py")
 sync = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sync)
 

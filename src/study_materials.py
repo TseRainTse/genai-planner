@@ -451,7 +451,7 @@ def main(argv=None, *, root=None):
     p.add_argument("id")
     p.add_argument("--reason", required=True)
     args = parser.parse_args(argv)
-    root = Path(root or Path(os.environ.get("TUM_STUDY_ROOT") or Path(__file__).resolve().parent.parent) / "Planner")
+    root = Path(root or Path(os.environ.get("TUM_STUDY_ROOT") or Path(__file__).resolve().parents[2]) / "Planner")
     try:
         if args.command == "ingest":
             report = json.loads(args.report.read_text(encoding="utf-8"))

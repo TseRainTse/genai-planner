@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import test_sync as fixtures
 FakeClient, activity, file, sync = fixtures.FakeClient, fixtures.activity, fixtures.file, fixtures.sync
 import material_reorganize as reorganizer

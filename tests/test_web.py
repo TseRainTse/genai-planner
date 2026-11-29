@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "src"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(ROOT))
 SPEC = importlib.util.spec_from_file_location("moodle_web", ROOT / "moodle_web.py")

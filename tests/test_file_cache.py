@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(ROOT))
 import planner
 
@@ -69,7 +69,7 @@ class FileCacheTest(unittest.TestCase):
             file_cache.read(path, self.parse)
 
     def test_plan_snapshot_is_shared_but_load_plan_stays_a_fresh_copy(self):
-        shutil.copytree(ROOT / 'tests/fixtures/planner', self.root, dirs_exist_ok=True)
+        shutil.copytree(ROOT.parent / 'tests/fixtures/planner', self.root, dirs_exist_ok=True)
         path = self.root / '计划' / f'{DAY}.json'
         age(path)
         snapshot = planner._plan_snapshot(self.root, DAY)

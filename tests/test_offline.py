@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
 
-SCRIPT = Path(__file__).resolve().parents[1] / "tum_moodle_auto.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "src" / "tum_moodle_auto.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SPEC = importlib.util.spec_from_file_location("tum_moodle_auto", SCRIPT)
 app = importlib.util.module_from_spec(SPEC)

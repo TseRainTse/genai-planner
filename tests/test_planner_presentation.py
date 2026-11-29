@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(ROOT))
 import planner
 
@@ -24,7 +24,7 @@ class PresentationTest(unittest.TestCase):
         mkdir = os.mkdir
         with patch('tempfile._os.mkdir', side_effect=lambda path, mode=0o777, **kw: mkdir(path, 0o777, **kw)):
             self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='plan-view-test-')))
-        shutil.copytree(ROOT / 'tests/fixtures/planner', self.root, dirs_exist_ok=True)
+        shutil.copytree(ROOT.parent / 'tests/fixtures/planner', self.root, dirs_exist_ok=True)
         self.data = {'date': '2026-11-05', 'today': DAY, 'dates': ['2026-11-05'], 'status': None}
 
     def write(self, path, data, stamp='2026-11-06T11:50:00+01:00'):

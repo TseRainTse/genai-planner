@@ -19,7 +19,7 @@ from pathlib import Path
 APP_NAME = "TUM 学习小助理"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "TUM-Study-Helper"
 LOG_FILE = DATA_DIR / "ui.log"
-ICON_FILE = Path(__file__).resolve().parent / "web" / "app.ico"
+ICON_FILE = Path(__file__).resolve().parents[1] / "web" / "app.ico"
 MUTEX_NAME = "Local\\TUM-Study-Helper-UI"
 SHOW_EVENT_NAME = "Local\\TUM-Study-Helper-Show"
 

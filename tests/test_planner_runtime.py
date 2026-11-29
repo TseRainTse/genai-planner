@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "src"
 SPEC = importlib.util.spec_from_file_location('planner', ROOT / 'planner.py')
 planner = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = planner

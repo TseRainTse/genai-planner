@@ -87,9 +87,19 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 
 ## 文件
 
+**目录结构**（2026-11-29 用户要求整理：根目录不再平铺所有 Python 文件）：全部模块在 **`src/`**，下表里没写目录的 `.py` 都在 `src/` 里。
+根目录只留四个**入口**：`tum_moodle_auto.py`、`planner.py`、`practice.py`、`study_check.py`，各十几行，把 `src/` 加进 `sys.path`
+后用 `runpy` 运行 `src/` 里的同名模块；被当模块导入时把自己换成 `src/` 里的真模块。桌面快捷方式、`.mcp.json`、Codex 配置、
+每晚定时任务及其白名单、已生成的 `运行测试.bat` 都按根目录的这几个文件名调用，**不要移走或改名**；新增命令行工具时，代码放 `src/`，
+需要给定时任务直接调用的才在根目录加同样的入口。模块按顶层名互相导入（不是包）。依赖项目位置的地方：`moodle_web.WEB_DIR`、
+`app_window.ICON_FILE`（根目录的 `web/`）、`tum_moodle_auto.ENTRY` 和 `practice.write_runner()`（根目录入口），学习根目录
+（`Path(__file__).resolve().parents[2]`，在 `course_map`、`planner`、`practice`、`study_materials`）。`--app` 模式的自动重启
+看的是 `src/*.py`，重启时的工作目录是项目根目录。油猴脚本在 `extras/`，文件清单在 `docs/PROJECT_STRUCTURE.md`。
+测试从 `src/` 加载模块（`Path(__file__).resolve().parents[1] / "src"`），`mcp_smoke.py` 经根目录入口启动服务。
+
 | 文件 | 作用 |
 |---|---|
-| `tum_moodle_auto.py` | 主程序：TUM SSO 自动登录 + 基于 pymoodlekit 的 MCP 服务 |
+| `tum_moodle_auto.py` | 主程序：TUM SSO 自动登录 + 基于 pymoodlekit 的 MCP 服务（根目录同名文件是入口） |
 | `moodle_assign.py` | 作业页面纯解析：日期、提交/评分状态、反馈与分数；未经真实页面验证 |
 | `moodle_sync.py` | 整门课文件预览和同步：安全路径、变化判断、旧版保留、JSON 状态 |
 | `moodle_render.py` | HTML 转结构化文字、Markdown 表格、纯文字标签与课程顺序 |
@@ -133,7 +143,7 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 | `README.md` | 中文使用说明（功能、安装入口、安全说明） |
 | `docs/INSTALL.md`、`docs/AI_INSTALL.md` | 手动安装步骤；给 Claude Code / Codex 的安装配置流程 |
 | `LICENSE` | MIT 许可证 |
-| `tum-moodle-keepalive.user.js` | 浏览器油猴脚本（与 MCP 无关）：Moodle 标签页每 30 分钟调用 `core_session_touch`（Moodle 闲置 8 小时登出）；TUMonline（`campus.tum.de/tumonline/ee/ui/*`）标签页在用户闲置且未在输入时，每 10 分钟以上重新加载一次，借页面自带的 `/ee/rest/auth/token/refresh` 续期，TUMonline 的超时时长未知。电脑睡眠期间都不起作用 |
+| `extras/tum-moodle-keepalive.user.js` | 浏览器油猴脚本（与 MCP 无关）：Moodle 标签页每 30 分钟调用 `core_session_touch`（Moodle 闲置 8 小时登出）；TUMonline（`campus.tum.de/tumonline/ee/ui/*`）标签页在用户闲置且未在输入时，每 10 分钟以上重新加载一次，借页面自带的 `/ee/rest/auth/token/refresh` 续期，TUMonline 的超时时长未知。电脑睡眠期间都不起作用 |
 | `AGENTS.md` | 本文件 |
 | `AGENTS.local.md` | 各人本机的个人说明（不进仓库，可没有） |
 
@@ -149,9 +159,9 @@ TUM ID、Tailscale 地址、个人课表和计划都写进 `AGENTS.local.md`。�
 - **学习根目录**：`课程对照表.md` 和 `Planner\` 默认在本项目的**上一层**文件夹（例如项目在 `D:\TUM\tum-study-helper`，
   就是 `D:\TUM\课程对照表.md`、`D:\TUM\Planner\`）；设了环境变量 `TUM_STUDY_ROOT` 则用它（`course_map.STUDY_ROOT`、
   `planner.STUDY_ROOT`）。下文的 `<学习根目录>` 都指它。
-- 一律用 `-I`（隔离模式）运行：**脚本所在目录不在 `sys.path` 上**。如果把代码拆成多个本地模块，要么在入口处显式
-  `sys.path.insert(0, str(Path(__file__).parent))`，要么用 `importlib` 按绝对路径加载。
-  主程序现已加入自身目录后导入三个项目模块；关闭字节码写入，避免项目里留下测试缓存。
+- 一律用 `-I`（隔离模式）运行：**脚本所在目录不在 `sys.path` 上**。根目录入口会把 `src/` 加进 `sys.path`；`src/` 里的
+  模块自己也会插入所在目录，或用 `importlib` 按绝对路径加载同目录的模块（`planner.sibling()`）。加 `-B` 关闭字节码写入，
+  避免项目里留下测试缓存。
 - **不要修改 site-packages 里的 pymoodlekit**（`uv tool upgrade` 会覆盖）。要改它的行为，就在项目里覆盖或子类化。
 - 不是所有环境都能联网；沙箱禁网时，联网测试交给用户在本机运行。
 

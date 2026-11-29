@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "src"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SPEC = importlib.util.spec_from_file_location("course_map", ROOT / "course_map.py")
 course_map = importlib.util.module_from_spec(SPEC)

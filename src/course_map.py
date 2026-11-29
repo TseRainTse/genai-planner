@@ -17,8 +17,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 MAP_NAME = "课程对照表.md"
-# The study root is the folder that contains this project, unless TUM_STUDY_ROOT names another one.
-STUDY_ROOT = Path(os.environ.get("TUM_STUDY_ROOT") or Path(__file__).resolve().parent.parent)
+# The study root is the folder that contains this project (src/ is inside it), unless TUM_STUDY_ROOT names another one.
+STUDY_ROOT = Path(os.environ.get("TUM_STUDY_ROOT") or Path(__file__).resolve().parents[2])
 DEFAULT_MAP = STUDY_ROOT / MAP_NAME
 
 
