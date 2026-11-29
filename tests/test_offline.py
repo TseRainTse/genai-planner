@@ -607,6 +607,8 @@ class CompatibilityTests(OfflineTestCase):
             "artemis_channels": {"course"}, "artemis_posts": {"course", "channel", "page", "page_size", "search"},
             "artemis_download": {"url", "dest_dir"},
             "artemis_sync": {"course", "dest_dir", "dry_run"},
+            "tumonline_calendar": {"days_before", "days_after", "search"},
+            "tumonline_courses": set(), "tumonline_grades": set(),
         }
         self.assertEqual({t.name for t in tools}, set(expected))
         for tool in tools:

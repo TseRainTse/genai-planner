@@ -13,7 +13,8 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "tum_moodle_auto.py"
 EXPECTED_TOOLS = {"list_courses", "list_activities", "list_files", "read_page", "download", "upcoming_deadlines", "grades", "assignments", "sync_course",
                   "artemis_courses", "artemis_lectures", "artemis_exercises", "artemis_download", "artemis_sync",
-                  "artemis_channels", "artemis_posts", "artemis_exercise_repos"}
+                  "artemis_channels", "artemis_posts", "artemis_exercise_repos",
+                  "tumonline_calendar", "tumonline_courses", "tumonline_grades"}
 # What ChatGPT gets through the tunnel: no tool that writes to disk. The repository
 # URLs (artemis_exercise_repos) are only for the local web page for now.
 EXPECTED_READ_ONLY_TOOLS = EXPECTED_TOOLS - {"download", "sync_course", "artemis_download", "artemis_sync",
