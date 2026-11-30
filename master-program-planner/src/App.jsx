@@ -313,6 +313,7 @@ function App() {
       return false;
     }
   });
+  const [helperMode, setHelperMode] = useState('checking');
   const [poolFilter, setPoolFilter] = useState('All');
   const [poolSearch, setPoolSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -367,6 +368,30 @@ function App() {
   useEffect(() => {
     localStorage.setItem(PROGRAMMING_STORAGE_KEY, JSON.stringify(hasProgramming));
   }, [hasProgramming]);
+
+  useEffect(() => {
+    // Same-origin probe: the helper answers /api/ping without a token, a plain static
+    // host does not. Never block first paint on it; hide the entry until it resolves.
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1500);
+
+    fetch('/api/ping', { signal: controller.signal, credentials: 'omit' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload) => {
+        if (active) setHelperMode(payload?.ok === true ? 'local' : 'static');
+      })
+      .catch(() => {
+        if (active) setHelperMode('static');
+      })
+      .finally(() => window.clearTimeout(timer));
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
 
   const globalProgress = summarizeProgress(courses, currentSemester);
   const categoryProgress = Object.fromEntries(
@@ -615,6 +640,29 @@ function App() {
       className="app-shell min-h-screen bg-slate-50 text-slate-900"
       style={{ width: '100%', maxWidth: '100%', minWidth: 0, margin: '0 auto', boxSizing: 'border-box', fontFamily: 'system-ui, sans-serif' }}
     >
+      {helperMode === 'local' && (
+        <nav aria-label="界面切换" style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: '10px' }}>
+          <a
+            href="/"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 12px',
+              borderRadius: '10px',
+              border: '1px solid #cbd5e1',
+              background: '#ffffff',
+              color: '#0f172a',
+              fontSize: '13px',
+              fontWeight: 700,
+              textDecoration: 'none',
+            }}
+          >
+            ← 学习助手
+          </a>
+        </nav>
+      )}
+
       <h1 style={{ textAlign: 'center', color: '#0f172a', marginBottom: '12px' }}>MMDT Two-Tier Semester Planner</h1>
 
       <div style={{ textAlign: 'center', color: '#64748b', fontSize: '13px', margin: '-2px auto 12px', maxWidth: '760px' }}>
